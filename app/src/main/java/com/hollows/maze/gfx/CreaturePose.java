@@ -88,7 +88,7 @@ public final class CreaturePose {
             case WALK: walk(anim * speed); break;
             case RUN: run(anim * speed); break;
             case LUNGE: lunge(time, lunge); break;
-            case STARE: stare(time); break;
+            case STARE: stare(time, anim, speed > 1.5f); break;
             default: idle(time); break;
         }
 
@@ -125,76 +125,95 @@ public final class CreaturePose {
 
     // ---------------------------------------------------------------- states
 
+    private static float smooth(float a, float b, float x) {
+        float t = Math.max(0f, Math.min(1f, (x - a) / (b - a)));
+        return t * t * (3 - 2 * t);
+    }
+
+    /** Bent over and crooked: the spine curves to one side, one shoulder rides higher. */
     private void hunch(float amount) {
-        set(SPINE1, 0.22f * amount, 0, 0);
-        set(SPINE2, 0.3f * amount, 0, 0);
-        set(CHEST, 0.2f * amount, 0, 0);
-        set(NECK, -0.42f * amount, 0, 0);
-        set(HEAD, -0.28f * amount, 0, 0);
-        set(CLAV_L, 0.1f, 0, -0.06f);
-        set(CLAV_R, 0.1f, 0, 0.06f);
+        set(SPINE1, 0.25f * amount, 0.03f * amount, 0.05f * amount);
+        set(SPINE2, 0.33f * amount, 0.04f * amount, -0.08f * amount);
+        set(CHEST, 0.22f * amount, 0.03f * amount, 0.05f * amount);
+        set(NECK, -0.48f * amount, 0, 0);
+        set(HEAD, -0.3f * amount, 0, 0);
+        set(CLAV_L, 0.12f, 0, 0.1f);
+        set(CLAV_R, 0.1f, 0, 0.12f);
     }
 
     private void idle(float t) {
         hunch(1f);
-        float br = sin(t * 1.25f);
+        // slow, deep breaths that catch
+        float br = sin(t * 1.1f) + 0.35f * sin(t * 2.9f);
         addT(CHEST, 0.03f * br, 0, 0);
         addT(SPINE2, 0, 0, 0.03f * sin(t * 0.37f));
-        set(PELVIS, 0, 0.05f * sin(t * 0.21f), 0.025f * sin(t * 0.6f));
-        // knees bent, ready to move
+        set(PELVIS, 0, 0.05f * sin(t * 0.21f), 0.03f + 0.025f * sin(t * 0.6f));
+        // knees bent, the weight on one leg
         for (int s = 0; s < 2; s++) {
             int th = s == 0 ? THIGH_L : THIGH_R, sh = th + 1, ft = th + 2;
-            float spread = s == 0 ? 0.05f : -0.05f;
-            set(th, -0.28f, 0, spread);
-            set(sh, 0.5f, 0, 0);
-            set(ft, -0.2f, 0, -spread);
+            float spread = s == 0 ? 0.07f : -0.06f;
+            float bend = s == 0 ? 1.0f : 0.75f;
+            set(th, -0.32f * bend, s == 0 ? -0.08f : 0.05f, spread);
+            set(sh, 0.6f * bend, 0, 0);
+            set(ft, -0.27f * bend, 0, -spread);
         }
-        // arms hang heavy from the hunched shoulders and sway
-        float sw = sin(t * 0.8f) * 0.05f;
-        set(UPPER_L, -0.68f + sw, 0.1f, 0.06f);
-        set(UPPER_R, -0.68f - sw, -0.1f, -0.06f);
-        set(FORE_L, -0.25f, 0, 0);
-        set(FORE_R, -0.25f, 0, 0);
+        // the arms hang long from the crooked shoulders; one is half-raised, its claws spread
+        float sw = sin(t * 0.8f) * 0.04f;
+        set(UPPER_L, -0.64f + sw, 0.1f, 0.05f);
+        set(FORE_L, -0.2f, 0, 0);
         set(HAND_L, 0.1f, 0, -0.1f);
-        set(HAND_R, 0.1f, 0, 0.1f);
         set(FING_L, 0, 0, -0.35f);
-        set(FING_R, 0, 0, 0.35f);
-        set(JAW, 0.1f + 0.05f * Math.max(0f, br), 0, 0);
+        set(UPPER_R, -0.82f - sw, -0.12f, -0.1f);
+        set(FORE_R, -0.55f, 0.15f, 0);
+        set(HAND_R, -0.15f, 0, 0.1f);
+        set(FING_R, 0, 0, 0.1f);
+        set(JAW, 0.12f + 0.05f * Math.max(0f, br), 0, 0);
+        addT(HEAD, 0, 0, 0.2f);
     }
 
-    private void stare(float t) {
+    /**
+     * It goes still and leans in, the head cocked right over, and the jaw sags open wider and
+     * wider; when it screams the jaw is thrown open at once.
+     */
+    private void stare(float t, float a, boolean scream) {
         idle(t);
-        // straightens up a little, head cocked
-        hunch(0.6f);
-        addT(HEAD, 0.1f, 0, 0.35f);
-        set(JAW, 0.22f + 0.05f * sin(t * 7f), 0, 0);
+        hunch(0.85f);
+        addT(SPINE2, 0.08f, 0, 0);
+        addT(HEAD, 0.04f, 0, 0.42f);
+        float cyc = a % 7f;
+        float open = scream ? 0.75f + 0.5f * smooth(0f, 0.3f, a) : smooth(0.2f, 2.2f, cyc) * (1f - smooth(5.6f, 6.8f, cyc));
+        set(JAW, 0.18f + 0.6f * open + 0.035f * sin(t * 23f) * open, 0, 0);
+        set(FING_L, 0, 0, 0.2f);
+        set(FING_R, 0, 0, -0.25f);
     }
 
     private void walk(float a) {
         float ph = a * 2f * (float) Math.PI * 0.85f;
         hunch(1.05f);
         float sL = sin(ph), sR = -sL;
-        set(PELVIS, 0, 0.13f * sL, 0.05f * sL);
-        addT(CHEST, 0, -0.18f * sL, -0.04f * sL);
+        // a lopsided gait: the right leg drags and the body dips over it
+        float dip = Math.max(0f, sR);
+        set(PELVIS, 0, 0.13f * sL, 0.05f * sL + 0.05f * dip);
+        addT(CHEST, 0, -0.18f * sL, -0.04f * sL - 0.05f * dip);
         for (int s = 0; s < 2; s++) {
             float sw = s == 0 ? sL : sR;
-            float lift = Math.max(0f, s == 0 ? cos(ph) : -cos(ph));
+            float lift = Math.max(0f, s == 0 ? cos(ph) : -cos(ph)) * (s == 0 ? 1f : 0.45f);
             int th = s == 0 ? THIGH_L : THIGH_R;
-            set(th, -0.3f - 0.42f * sw, 0, s == 0 ? 0.04f : -0.04f);
+            set(th, -0.3f - 0.42f * sw * (s == 0 ? 1f : 0.75f), 0, s == 0 ? 0.04f : -0.04f);
             set(th + 1, 0.42f + 0.75f * lift, 0, 0);
             set(th + 2, -0.15f + 0.3f * sw - 0.3f * lift, 0, 0);
         }
         // arms swing loosely against the legs
         set(UPPER_L, -0.62f + 0.3f * sR, 0.1f, 0.05f);
-        set(UPPER_R, -0.62f + 0.3f * sL, -0.1f, -0.05f);
+        set(UPPER_R, -0.62f + 0.22f * sL, -0.1f, -0.05f);
         set(FORE_L, -0.32f - 0.15f * Math.max(0, sR), 0, 0);
-        set(FORE_R, -0.32f - 0.15f * Math.max(0, sL), 0, 0);
+        set(FORE_R, -0.38f - 0.15f * Math.max(0, sL), 0, 0);
         set(HAND_L, 0.15f, 0, -0.1f);
         set(HAND_R, 0.15f, 0, 0.1f);
         set(FING_L, 0, 0, -0.3f);
         set(FING_R, 0, 0, 0.3f);
         set(JAW, 0.15f, 0, 0);
-        addT(HEAD, 0.05f * cos(ph * 2), 0, 0);
+        addT(HEAD, 0.05f * cos(ph * 2), 0, 0.15f);
     }
 
     private void run(float a) {
@@ -226,28 +245,32 @@ public final class CreaturePose {
         set(HAND_R, -0.2f, 0, 0.15f);
         set(FING_L, 0, 0, 0.15f);
         set(FING_R, 0, 0, -0.15f);
-        set(JAW, 0.42f + 0.12f * sin(ph * 2), 0, 0);
+        set(JAW, 0.5f + 0.15f * sin(ph * 2), 0, 0);
     }
 
     private void lunge(float t, float p) {
-        // rears up with the arms thrown wide, then comes at the face with the jaw unhinged
+        // comes at the face with the jaw unhinged, the head thrown back and shaking, and both
+        // clawed hands reaching in at you from the sides
         float e = Math.min(1f, p * 1.4f);
         set(SPINE1, 0.3f * e, 0, 0);
         set(SPINE2, 0.25f * e, 0, 0);
         set(CHEST, -0.1f + 0.2f * e, 0, 0);
         set(NECK, -0.48f * e, 0, 0);
-        set(HEAD, -0.1f * e + (hash(t * 9f) - 0.5f) * 0.16f, (hash(t * 7f) - 0.5f) * 0.3f, (hash(t * 5f) - 0.5f) * 0.5f);
-        set(JAW, 0.15f + 0.75f * e, 0, 0);
-        set(CLAV_L, 0.2f, 0, 0.25f);
-        set(CLAV_R, 0.2f, 0, -0.25f);
-        set(UPPER_L, -1.35f * e, 0.2f, 1.0f * e);
-        set(UPPER_R, -1.35f * e, -0.2f, -1.0f * e);
-        set(FORE_L, -0.7f * e, 0, 0);
-        set(FORE_R, -0.7f * e, 0, 0);
-        set(HAND_L, -0.3f, 0, -0.2f);
-        set(HAND_R, -0.3f, 0, 0.2f);
-        set(FING_L, 0, 0, 0.3f);
-        set(FING_R, 0, 0, -0.3f);
+        set(HEAD, -0.28f * e + (hash(t * 9f) - 0.5f) * 0.16f, (hash(t * 7f) - 0.5f) * 0.3f, (hash(t * 5f) - 0.5f) * 0.5f);
+        set(JAW, 0.2f + 0.9f * e, 0, 0);
+        // the arms come up first: elbows thrown out wide, forearms folded up so the hands close
+        // in on either side of the face with the claws turned at you
+        float ea = Math.min(1f, p * 1.8f);
+        set(CLAV_L, 0.3f * ea, 0, 0.22f * ea);
+        set(CLAV_R, 0.3f * ea, 0, -0.22f * ea);
+        set(UPPER_L, -1.91f * ea, 0.31f * ea, 0.68f * ea);
+        set(UPPER_R, -1.91f * ea, -0.31f * ea, -0.68f * ea);
+        set(FORE_L, -2.3f * ea, -0.25f * ea, 0);
+        set(FORE_R, -2.3f * ea, 0.25f * ea, 0);
+        set(HAND_L, 1.2f * ea, 0.45f * ea, -0.17f * ea);
+        set(HAND_R, 1.2f * ea, -0.45f * ea, 0.17f * ea);
+        set(FING_L, 0, 0, 0.12f);
+        set(FING_R, 0, 0, -0.12f);
         for (int s = 0; s < 2; s++) {
             int th = s == 0 ? THIGH_L : THIGH_R;
             set(th, -0.6f, 0, s == 0 ? 0.12f : -0.12f);

@@ -868,6 +868,7 @@ public final class Game {
 
         // ---- animation
         if (cs == C_STARE || shrieking) {
+            if (animState != CreaturePose.STARE) cAnim = 0f;
             animState = CreaturePose.STARE;
             cAnim += dt;
         } else if (cMoving && cs == C_HUNT) {
@@ -1494,7 +1495,8 @@ public final class Game {
         r.creatureYaw = cyaw;
         r.animState = animState;
         r.animTime = cAnim;
-        r.animSpeed = 1f;
+        // the scream at the start of a hunt throws the jaw open
+        r.animSpeed = state == PLAY && cs == C_HUNT && csTime < SHRIEK_TIME ? 4f : 1f;
         r.eyeGlow = state == TITLE ? 0.5f : cs == C_HUNT ? 1f : cs == C_STARE ? 0.7f : 0.15f;
         r.creatureLookAt = state == TITLE || cs == C_STARE || cs == C_HUNT && cSees || cs == C_SEARCH;
         r.lunge = state == CAUGHT ? Math.max(0.001f, lunge) : 0f;

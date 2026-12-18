@@ -231,6 +231,8 @@ public class CreatureGen {
     // explicit-part anchors filled while sculpting
     static final ArrayList<double[]> CLAW_BASES = new ArrayList<>(); // x,y,z, dx,dy,dz, len, radius, bone
     static final ArrayList<double[]> EYES = new ArrayList<>();
+    /** Eyeballs {x, y, z, r}: left, right. creature.frag knows these centres. */
+    static final double[][] EYE = {{0.034, 2.157, 0.077, 0.0108}, {-0.034, 2.162, 0.077, 0.0102}};
 
     static void sculpt() {
         // ---------------------------------------------------------- pelvis and torso
@@ -262,44 +264,56 @@ public class CreatureGen {
         }
 
         // ---------------------------------------------------------- neck and head
-        cone(v(0, 1.8, -0.018), v(0, 2.045, 0.006), 0.05, 0.04, NECK, 0.05);
-        cone(v(0, 1.85, 0.04), v(0, 1.99, 0.044), 0.011, 0.011, NECK, 0.022);                // windpipe
-        ell(v(0, 1.955, 0.05), 0.012, 0.016, 0.01, NECK, 0.012);                              // larynx
+        // a thin neck, all cords: the windpipe and the tendons stand out under the skin
+        cone(v(0, 1.8, -0.022), v(0, 2.045, 0.0), 0.038, 0.028, NECK, 0.045);
+        cone(v(0, 1.85, 0.028), v(0, 1.995, 0.03), 0.0098, 0.0092, NECK, 0.014);            // windpipe
+        ell(v(0, 1.952, 0.036), 0.012, 0.017, 0.0105, NECK, 0.01);                           // larynx
         for (int s = -1; s <= 1; s += 2)
-            cone(v(0.044 * s, 2.03, 0.0), v(0.018 * s, 1.815, 0.062), 0.0088, 0.0078, NECK, 0.026); // neck tendons
-        // skin stretched over a skull that is too long: a heavy brow over deep orbits, gaunt cheeks
-        // under high cheekbones, no nose to speak of, and a mouth that runs back towards the ears
-        ell(v(0, 2.19, -0.018), 0.076, 0.095, 0.104, HEAD, 0.04);                            // cranium
-        ell(v(0, 2.18, -0.062), 0.064, 0.068, 0.06, HEAD, 0.04);                             // back of the skull
-        ell(v(0, 2.125, 0.042), 0.054, 0.08, 0.062, HEAD, 0.04);                             // face
-        ell(v(0, 2.084, 0.066), 0.042, 0.024, 0.04, HEAD, 0.03);                             // upper jaw
+            cone(v(0.041 * s, 2.035, -0.008), v(0.019 * s, 1.815, 0.05), 0.0082, 0.0072, NECK, 0.016); // neck tendons
+        // the skin has shrunk onto the skull: a high, long cranium, a heavy brow over deep orbits,
+        // the nose rotted back to a hole in the bone, gaunt cheeks under high cheekbones, and a
+        // lipless mouth that runs back towards the ears with the gums and teeth bared
+        ell(v(0, 2.2, -0.024), 0.072, 0.094, 0.104, HEAD, 0.04);                             // cranium
+        ell(v(0, 2.188, -0.072), 0.062, 0.068, 0.062, HEAD, 0.045);                          // back of the skull
+        ell(v(0, 2.196, 0.036), 0.058, 0.06, 0.058, HEAD, 0.04);                             // forehead
+        ell(v(0, 2.13, 0.036), 0.05, 0.062, 0.056, HEAD, 0.035);                             // middle of the face
+        ell(v(0, 2.083, 0.058), 0.044, 0.024, 0.042, HEAD, 0.025);                           // upper jaw
         for (int s = -1; s <= 1; s += 2) {
-            cone(v(0, 2.194, 0.096), v(0.056 * s, 2.188, 0.066), 0.0105, 0.008, HEAD, 0.024); // brow ridge
-            ellR(v(0.05 * s, 2.135, 0.072), 0.02, 0.011, 0.022, 0.2 * s, 0, HEAD, 0.018);    // cheekbones
-            cone(v(0.058 * s, 2.133, 0.05), v(0.067 * s, 2.128, 0.008), 0.0045, 0.0045, HEAD, 0.016); // cheekbone arches
+            cone(v(0.0, 2.186, 0.1), v(0.05 * s, 2.188, 0.082), 0.0115, 0.0095, HEAD, 0.022);       // brow ridge
+            cone(v(0.05 * s, 2.188, 0.082), v(0.062 * s, 2.158, 0.068), 0.0095, 0.007, HEAD, 0.016); // outer rim of the orbit
+            ellR(v(0.046 * s, 2.132, 0.072), 0.018, 0.01, 0.018, 0.25 * s, 0, HEAD, 0.016);        // cheekbones
+            cone(v(0.054 * s, 2.131, 0.05), v(0.057 * s, 2.128, 0.008), 0.0038, 0.0036, HEAD, 0.014); // cheekbone arches
         }
         for (int s = -1; s <= 1; s += 2) {
-            cut(ell(v(0.083 * s, 2.192, 0.03), 0.02, 0.034, 0.032, HEAD, 0), 0.022);          // hollow temples
-            cut(ell(v(0.033 * s, 2.163, 0.116), 0.025, 0.022, 0.026, HEAD, 0), 0.016);        // sunken orbits
-            cut(ell(v(0.064 * s, 2.09, 0.076), 0.02, 0.025, 0.024, HEAD, 0), 0.02);           // sunken cheeks
-            cut(ell(v(0.08 * s, 2.14, 0.004), 0.009, 0.012, 0.009, HEAD, 0), 0.006);          // ear holes
-            cut(ellR(v(0.0072 * s, 2.108, 0.106), 0.0042, 0.0105, 0.013, 0.35 * s, 0, HEAD, 0), 0.004); // slit nostrils
-            EYES.add(new double[]{0.033 * s, 2.162, 0.088, 0.0122});
+            cut(ell(v(0.082 * s, 2.195, 0.025), 0.02, 0.036, 0.034, HEAD, 0), 0.022);         // hollow temples
+            cut(ell(v(0.034 * s, 2.161, 0.106), 0.0235, 0.0205, 0.028, HEAD, 0), 0.012);      // deep orbits
+            cut(ell(v(0.061 * s, 2.09, 0.07), 0.018, 0.025, 0.022, HEAD, 0), 0.016);          // sunken cheeks
+            cut(ell(v(0.079 * s, 2.14, 0.002), 0.009, 0.012, 0.009, HEAD, 0), 0.006);         // ear holes
         }
-        // eyelids: a skin shell over each eyeball, slit open in an almond, staring
+        // the nose has rotted away to the bone: a pear-shaped hole with a thin ridge down it
+        cut(ell(v(0, 2.114, 0.104), 0.0125, 0.017, 0.03, HEAD, 0), 0.005);
+        cut(ell(v(0, 2.134, 0.1), 0.0068, 0.014, 0.03, HEAD, 0), 0.004);
+        cone(v(0, 2.1, 0.088), v(0, 2.112, 0.084), 0.0019, 0.0012, HEAD, 0.003);           // a stub of the septum
+        // eyes: small, black and wet, sunk deep under the brow; one sits lower than the other.
+        // The lids are a skin shell over each eyeball, slit open in a narrow almond that tilts
+        // up at the outer corner.
         for (int s = -1; s <= 1; s += 2) {
-            ell(v(0.033 * s, 2.162, 0.088), 0.0142, 0.0142, 0.0142, HEAD, 0.009);
-            cut(ellR(v(0.033 * s, 2.1622, 0.1), 0.0168, 0.0104, 0.012, -0.12 * s, 0, HEAD, 0), 0.0025);
+            double[] e = EYE[s > 0 ? 0 : 1];
+            EYES.add(e);
+            double rl = e[3] + 0.0022;
+            ell(v(e[0], e[1], e[2]), rl, rl, rl, HEAD, 0.007);
+            cut(ellR(v(e[0], e[1] + 0.0006, e[2] + e[3]), e[3] * 1.4, e[3] * 0.62, e[3], 0.26 * s, 0, HEAD, 0), 0.0022);
         }
         // lower jaw: a long, narrow mandible
         for (int s = -1; s <= 1; s += 2) {
-            cone(v(0.058 * s, 2.112, 0.0), v(0.047 * s, 2.04, 0.012), 0.01, 0.011, JAW, 0.018);
-            cone(v(0.047 * s, 2.04, 0.012), v(0.012 * s, 2.024, 0.08), 0.011, 0.013, JAW, 0.018);
+            cone(v(0.058 * s, 2.112, 0.0), v(0.047 * s, 2.038, 0.01), 0.0095, 0.0105, JAW, 0.016);
+            cone(v(0.047 * s, 2.038, 0.01), v(0.012 * s, 2.024, 0.075), 0.0105, 0.011, JAW, 0.016);
         }
-        ell(v(0, 2.018, 0.08), 0.02, 0.016, 0.018, JAW, 0.018);                              // chin
-        ell(v(0, 2.038, 0.05), 0.04, 0.016, 0.038, JAW, 0.018);                              // floor of the mouth
-        // the mouth: a thin-lipped slit running back under the cheekbones
-        cut(ell(v(0, 2.058, 0.066), 0.05, 0.0145, 0.054, HEAD, 0), 0.004);
+        ell(v(0, 2.018, 0.072), 0.017, 0.015, 0.016, JAW, 0.016);                             // chin
+        ell(v(0, 2.037, 0.05), 0.039, 0.016, 0.031, JAW, 0.018);                              // floor of the mouth
+        // the mouth runs back under the cheekbones; behind it the throat goes down into the dark
+        cut(ell(v(0, 2.058, 0.064), 0.057, 0.0135, 0.056, HEAD, 0), 0.0035);
+        cut(cone(v(0, 2.058, 0.03), v(0, 2.0, -0.004), 0.016, 0.012, HEAD, 0), 0.006);
 
         // ---------------------------------------------------------- arms and hands
         for (int s = -1; s <= 1; s += 2) {
@@ -852,16 +866,26 @@ public class CreatureGen {
     // ================================================================ explicit parts
 
     static final class Part {
-        final ArrayList<double[]> verts = new ArrayList<>(); // x,y,z,nx,ny,nz,bone,material
+        final ArrayList<double[]> verts = new ArrayList<>(); // x,y,z, nx,ny,nz, bone, material, bone b, weight of bone
         final ArrayList<int[]> tris = new ArrayList<>();
+
+        void vert(double[] p, double nx, double ny, double nz, int bone, int mat) {
+            verts.add(new double[]{p[0], p[1], p[2], nx, ny, nz, bone, mat, bone, 1});
+        }
     }
 
-    static final int MAT_SKIN = 0, MAT_MOUTH = 1, MAT_TOOTH = 2, MAT_CLAW = 3, MAT_EYE = 4;
+    static final boolean DEBUG_TEETH = Boolean.getBoolean("debugTeeth");
+    static final int MAT_SKIN = 0, MAT_MOUTH = 1, MAT_TOOTH = 2, MAT_CLAW = 3, MAT_EYE = 4, MAT_SPIT = 5;
 
-    /** A curved horn-like spike (teeth, claws): from base along d, curling by `bend` towards c. */
+    /**
+     * A curved horn-like spike (teeth, claws): from base along d, curling by `bend` towards
+     * curlDir. With `wide` the cross-section is an ellipse, `flat` times as deep across `wide` as
+     * along it, and the radius falls off as 1 - t^taper; without, it is round (claws slightly
+     * flattened) and falls off almost linearly.
+     */
     static void spike(Part part, double[] base, double[] d, double[] curlDir, double len, double r, double bend,
-                      int bone, int mat, int seg) {
-        int rings = 5;
+                      int bone, int mat, int seg, double[] wide, double flat, double taper) {
+        int rings = 6;
         double[] dd = norm(d);
         double[][] centres = new double[rings + 1][];
         double[][] dirs = new double[rings + 1][];
@@ -877,23 +901,46 @@ public class CreatureGen {
         int start = part.verts.size();
         for (int i = 0; i <= rings; i++) {
             double tt = i / (double) rings;
-            double rad = r * Math.pow(1 - tt, 0.85) + (i == rings ? 0 : 0.0002);
+            double rad = (wide != null ? r * (1 - Math.pow(tt, taper)) : r * Math.pow(1 - tt, 0.85)) + (i == rings ? 0 : 0.0002);
             double[] dz = dirs[i];
-            double[] ex = norm(Math.abs(dz[1]) < 0.9 ? cross(dz, v(0, 1, 0)) : cross(dz, v(1, 0, 0)));
-            double[] ey = cross(dz, ex);
+            double[] ex, ey;
+            if (wide != null) {
+                double k = wide[0] * dz[0] + wide[1] * dz[1] + wide[2] * dz[2];
+                ex = norm(v(wide[0] - dz[0] * k, wide[1] - dz[1] * k, wide[2] - dz[2] * k));
+            } else {
+                ex = norm(Math.abs(dz[1]) < 0.9 ? cross(dz, v(0, 1, 0)) : cross(dz, v(1, 0, 0)));
+            }
+            ey = cross(dz, ex);
             for (int s = 0; s < seg; s++) {
                 double a = 2 * Math.PI * s / seg;
                 double ca = Math.cos(a), sa = Math.sin(a);
-                double nx = ex[0] * ca + ey[0] * sa, ny = ex[1] * ca + ey[1] * sa, nz = ex[2] * ca + ey[2] * sa;
-                // flatten claws slightly sideways
-                double fl = mat == MAT_CLAW ? (0.75 + 0.25 * Math.abs(sa)) : 1;
-                part.verts.add(new double[]{centres[i][0] + nx * rad * fl, centres[i][1] + ny * rad * fl, centres[i][2] + nz * rad * fl,
-                        nx * 0.9 + dz[0] * 0.3, ny * 0.9 + dz[1] * 0.3, nz * 0.9 + dz[2] * 0.3, bone, mat});
+                double px, py, pz, nx, ny, nz;
+                if (wide != null) {
+                    px = (ex[0] * ca + ey[0] * sa * flat) * rad;
+                    py = (ex[1] * ca + ey[1] * sa * flat) * rad;
+                    pz = (ex[2] * ca + ey[2] * sa * flat) * rad;
+                    nx = ex[0] * ca * flat + ey[0] * sa;
+                    ny = ex[1] * ca * flat + ey[1] * sa;
+                    nz = ex[2] * ca * flat + ey[2] * sa;
+                    double l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+                    nx /= l; ny /= l; nz /= l;
+                } else {
+                    nx = ex[0] * ca + ey[0] * sa;
+                    ny = ex[1] * ca + ey[1] * sa;
+                    nz = ex[2] * ca + ey[2] * sa;
+                    // flatten claws slightly sideways
+                    double fl = mat == MAT_CLAW ? (0.75 + 0.25 * Math.abs(sa)) : 1;
+                    px = nx * rad * fl;
+                    py = ny * rad * fl;
+                    pz = nz * rad * fl;
+                }
+                part.vert(v(centres[i][0] + px, centres[i][1] + py, centres[i][2] + pz),
+                        nx * 0.9 + dz[0] * 0.3, ny * 0.9 + dz[1] * 0.3, nz * 0.9 + dz[2] * 0.3, bone, mat);
             }
         }
         int tip = part.verts.size();
         double[] end = add3(centres[rings], dirs[rings], len * 0.02);
-        part.verts.add(new double[]{end[0], end[1], end[2], dirs[rings][0], dirs[rings][1], dirs[rings][2], bone, mat});
+        part.vert(end, dirs[rings][0], dirs[rings][1], dirs[rings][2], bone, mat);
         for (int i = 0; i < rings; i++)
             for (int s = 0; s < seg; s++) {
                 int a = start + i * seg + s, b = start + i * seg + (s + 1) % seg;
@@ -905,6 +952,37 @@ public class CreatureGen {
             int a = start + rings * seg + s, b = start + rings * seg + (s + 1) % seg;
             part.tris.add(new int[]{a, b, tip});
         }
+    }
+
+    /**
+     * A thread of spit from a (carried by bone ba) to b (carried by bb), thinner in the middle.
+     * The weights run linearly from one bone to the other, so when the jaw drops the thread
+     * stretches and sags.
+     */
+    static void strand(Part part, double[] a, double[] b, double r, int ba, int bb, int seg) {
+        int rings = 10;
+        double[] dz = norm(v(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
+        double[] ex = norm(Math.abs(dz[1]) < 0.9 ? cross(dz, v(0, 1, 0)) : cross(dz, v(1, 0, 0)));
+        double[] ey = cross(dz, ex);
+        int start = part.verts.size();
+        for (int i = 0; i <= rings; i++) {
+            double t = i / (double) rings;
+            double rad = r * (0.4 + 0.6 * Math.pow(Math.abs(2 * t - 1), 1.5));
+            double[] c = v(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
+            for (int s = 0; s < seg; s++) {
+                double ang = 2 * Math.PI * s / seg;
+                double nx = ex[0] * Math.cos(ang) + ey[0] * Math.sin(ang);
+                double ny = ex[1] * Math.cos(ang) + ey[1] * Math.sin(ang);
+                double nz = ex[2] * Math.cos(ang) + ey[2] * Math.sin(ang);
+                part.verts.add(new double[]{c[0] + nx * rad, c[1] + ny * rad, c[2] + nz * rad, nx, ny, nz, ba, MAT_SPIT, bb, 1 - t});
+            }
+        }
+        for (int i = 0; i < rings; i++)
+            for (int s = 0; s < seg; s++) {
+                int p0 = start + i * seg + s, p1 = start + i * seg + (s + 1) % seg;
+                part.tris.add(new int[]{p0, p1, p1 + seg});
+                part.tris.add(new int[]{p0, p1 + seg, p0 + seg});
+            }
     }
 
     static double[] cross(double[] a, double[] b) {
@@ -919,7 +997,7 @@ public class CreatureGen {
             for (int i = 0; i <= seg; i++) {
                 double th = 2 * Math.PI * i / seg;
                 double nx = Math.sin(ph) * Math.cos(th), ny = Math.cos(ph), nz = Math.sin(ph) * Math.sin(th);
-                part.verts.add(new double[]{c[0] + nx * r, c[1] + ny * r, c[2] + nz * r, nx, ny, nz, bone, mat});
+                part.vert(v(c[0] + nx * r, c[1] + ny * r, c[2] + nz * r), nx, ny, nz, bone, mat);
             }
         }
         for (int j = 0; j < rings; j++)
@@ -930,25 +1008,66 @@ public class CreatureGen {
             }
     }
 
+    /** Teeth bases: where a ray from inside the jaw, along d, comes out of the gum. */
+    static double[] gumExit(double[] inside, double[] d) {
+        if (sdf(inside[0], inside[1], inside[2]) > -0.0005) return null;
+        double[] p = inside.clone();
+        for (int i = 0; i < 60; i++) {
+            p = add3(p, d, 0.0005);
+            if (sdf(p[0], p[1], p[2]) > 0) return p;
+        }
+        return null;
+    }
+
     static Part buildParts(boolean hi) {
         Part part = new Part();
         Random r = new Random(7);
         int seg = hi ? 7 : 5;
-        // needle teeth along both jaws, crowded and uneven, a few of them much longer
-        int n = hi ? 20 : 12;
+        // teeth, bared to the roots by the shrunken gums: crowded, crooked and uneven; some
+        // snapped off, a few grown into fangs, and in the upper jaw a shorter row behind the first
+        int teeth = 0, lost = 0;
         for (int jaw = 0; jaw < 2; jaw++) {
-            for (int i = 0; i < n; i++) {
-                double s = -1 + 2 * (i + 0.5) / n + (r.nextDouble() - 0.5) * 0.04;
-                double x = 0.043 * s * (jaw == 1 ? 0.94 : 1);
-                double z = 0.097 - 0.03 * s * s - (jaw == 1 ? 0.004 : 0);
-                double y = jaw == 0 ? 2.0745 - 0.008 * s * s : 2.0415 + 0.008 * s * s;
-                double fang = Math.abs(Math.abs(s) - (jaw == 0 ? 0.55 : 0.42)) < 0.12 ? 1 : 0;
-                double len = (jaw == 0 ? 0.015 : 0.012) + 0.009 * r.nextDouble() + fang * 0.015;
-                double rad = 0.0028 + 0.0012 * r.nextDouble() + fang * 0.0012;
-                double[] d = norm(v(x * 0.7 + (r.nextDouble() - 0.5) * 0.16, jaw == 0 ? -1 : 1, 0.22 + (r.nextDouble() - 0.5) * 0.3));
-                double[] curl = v(0, 0, -1);
-                spike(part, v(x, y, z), d, curl, len, rad, 0.25 + r.nextDouble() * 0.25, jaw == 0 ? HEAD : JAW, MAT_TOOTH, seg);
+            boolean up = jaw == 0;
+            for (int row = 0; row < (hi && up ? 2 : 1); row++) {
+                int n = row == 0 ? (hi ? 17 : 12) : 8;
+                for (int i = 0; i < n; i++) {
+                    double s = -1 + 2 * (i + 0.5 + (r.nextDouble() - 0.5) * 0.7) / n;
+                    s = clamp(s, -0.97, 0.97) * (row == 0 ? 1 : 0.75);
+                    double roll = r.nextDouble(), kind = r.nextDouble();
+                    double w = up ? 0.041 : 0.037;
+                    double x = w * s;
+                    double z = (up ? 0.098 : 0.087) - (up ? 0.034 : 0.03) * s * s - row * 0.008;
+                    double y = up ? 2.069 - 0.004 * s * s : 2.047 + 0.004 * s * s;
+                    boolean fang = row == 0 && kind < 0.2, broken = !fang && kind > 0.86;
+                    double len = (up ? 0.014 : 0.011) + 0.007 * r.nextDouble();
+                    if (fang) len += 0.011 + 0.01 * r.nextDouble();
+                    if (broken) len *= 0.4;
+                    if (row == 1) len *= 0.75;
+                    double rad = 0.0026 + 0.001 * r.nextDouble() + (fang ? 0.0011 : 0);
+                    // crooked: splayed out at the sides, leaning out of the mouth at the front
+                    double[] d = norm(v(s * 0.3 + (r.nextDouble() - 0.5) * 0.4, up ? -1 : 1,
+                            0.15 + 0.25 * (1 - Math.abs(s)) + (r.nextDouble() - 0.5) * 0.35));
+                    double[] wide = norm(v(w, 0, -0.068 * s));
+                    double taper = fang ? 0.9 : broken ? 3.5 : 1.3 + r.nextDouble();
+                    double bend = 0.15 + r.nextDouble() * 0.3;
+                    if (row == 0 && roll < 0.07) { lost++; continue; }              // one fell out
+                    double back = up ? 0.012 : 0.014;
+                    double[] start = v(x - d[0] * back, y - d[1] * back, z - d[2] * back);
+                    double[] base = gumExit(start, d);
+                    if (base == null) { lost++; if (DEBUG_TEETH) System.out.printf("  no gum for %s tooth at s %.2f%n", up ? "upper" : "lower", s); continue; }
+                    base = add3(base, d, -0.002);                                 // set into the gum
+                    spike(part, base, d, v(0, 0, -1), len + 0.002, rad, bend, up ? HEAD : JAW, MAT_TOOTH, seg, wide, 0.62, taper);
+                    teeth++;
+                }
             }
+        }
+        // threads of spit between the jaws, out of sight until it opens its mouth
+        double[][] spit = {{-0.93, 0.0011}, {-0.55, 0.0008}, {-0.12, 0.0007}, {0.3, 0.0009}, {0.7, 0.0008}, {0.95, 0.0012}};
+        for (double[] sp : spit) {
+            if (!hi && Math.abs(sp[0]) < 0.9) continue;
+            double s = sp[0];
+            double x = 0.044 * s, z = 0.088 - 0.036 * s * s;
+            strand(part, v(x, 2.0705, z - 0.004), v(x * 0.95 + 0.002, 2.0455, z - 0.007), sp[1], HEAD, JAW, hi ? 6 : 4);
         }
         // claws on every finger and toe
         for (double[] c : CLAW_BASES) {
@@ -958,9 +1077,10 @@ public class CreatureGen {
             double[] curl = norm(v(-s * 0.7, -0.3, 0.2));
             if ((int) c[8] == side(FOOT, (int) s)) curl = v(0, -1, -0.2);
             spike(part, v(c[0] - d[0] * 0.004, c[1] - d[1] * 0.004, c[2] - d[2] * 0.004), d, curl, c[6], c[7], 0.9,
-                    (int) c[8], MAT_CLAW, seg);
+                    (int) c[8], MAT_CLAW, seg, null, 1, 0);
         }
         for (double[] e : EYES) sphere(part, v(e[0], e[1], e[2]), e[3], HEAD, MAT_EYE);
+        System.out.println((hi ? "LOD0" : "LOD1") + " teeth " + teeth + " (" + lost + " missing)");
         return part;
     }
 
@@ -990,15 +1110,24 @@ public class CreatureGen {
             int[] b = new int[2];
             double[] w = new double[1];
             boneWeights(x, y, z, b, w);
-            // inside of the mouth is wet and dark
+            // inside of the mouth and down the throat is wet and dark
             boolean mouth = Math.abs(x) < 0.062 && y > 2.03 && y < 2.085 && z > 0.01 && z < 0.12
-                    && g[2] < 0.6 && Math.abs(sdf(x, y, z)) < 0.01 && insideMouth(x, y, z);
+                    && g[2] < 0.6 && insideMouth(x, y, z) || inThroat(x, y, z);
             write(o, i, x, y, z, g, b[0], b[1], w[0], mouth ? MAT_MOUTH : MAT_SKIN);
         });
         IntStream.range(0, np).parallel().forEach(k -> {
             double[] pv = parts.verts.get(k);
             double l = Math.sqrt(pv[3] * pv[3] + pv[4] * pv[4] + pv[5] * pv[5]);
-            write(o, nb + k, pv[0], pv[1], pv[2], v(pv[3] / l, pv[4] / l, pv[5] / l), (int) pv[6], (int) pv[6], 1, (int) pv[7]);
+            int mat = (int) pv[7];
+            write(o, nb + k, pv[0], pv[1], pv[2], v(pv[3] / l, pv[4] / l, pv[5] / l), (int) pv[6], (int) pv[8], pv[9], mat);
+            // teeth and spit are baked with the mouth shut, buried in each other: occlusion from
+            // the field would leave them black once it opens
+            if (mat == MAT_TOOTH) {
+                double back = clamp(Math.abs(pv[0]) / 0.045, 0, 1);
+                o.extra[(nb + k) * 4] = (byte) Math.round((0.92 - 0.45 * back * back) * 255);
+            } else if (mat == MAT_SPIT) {
+                o.extra[(nb + k) * 4] = (byte) Math.round(0.75 * 255);
+            }
         });
         System.arraycopy(body.t, 0, o.idx, 0, body.tn * 3);
         int at = body.tn * 3;
@@ -1012,8 +1141,17 @@ public class CreatureGen {
 
     static boolean insideMouth(double x, double y, double z) {
         // distance to the mouth cavity ellipsoid
-        double ex = x / 0.056, ey = (y - 2.058) / 0.022, ez = (z - 0.066) / 0.06;
+        double ex = x / 0.06, ey = (y - 2.058) / 0.022, ez = (z - 0.064) / 0.06;
         return ex * ex + ey * ey + ez * ez < 1.0;
+    }
+
+    static boolean inThroat(double x, double y, double z) {
+        // near the axis of the throat, from the back of the mouth down into the neck
+        double ax = 0, ay = 2.058, az = 0.03, bx = 0, by = 2.0, bz = -0.004;
+        double dx = bx - ax, dy = by - ay, dz = bz - az;
+        double t = clamp(((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / (dx * dx + dy * dy + dz * dz), 0, 1);
+        double qx = x - ax - dx * t, qy = y - ay - dy * t, qz = z - az - dz * t;
+        return qx * qx + qy * qy + qz * qz < 0.021 * 0.021;
     }
 
     static void write(Out o, int i, double x, double y, double z, double[] n, int b0, int b1, double w0, int mat) {
