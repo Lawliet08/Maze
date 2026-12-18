@@ -34,6 +34,8 @@ public final class GLRenderer {
     private boolean halfFloat;
     private int emptyVao, dustVao, dustVbo, mazeTex, mazeW = 1, mazeH = 1;
     private Level builtLevel;
+    /** The words currently painted into the decal atlas. */
+    private String[] atlasWritings;
     private boolean aniso;
 
     private int screenW = 1, screenH = 1;
@@ -89,6 +91,7 @@ public final class GLRenderer {
 
         emptyVao = Gl.genVao();
         tex.generate(texgen, emptyVao, aniso);
+        atlasWritings = Level.WRITINGS;
         props.build();
         buildDust();
         creature.init(src);
@@ -231,6 +234,10 @@ public final class GLRenderer {
         adaptResolution();
         ensureTargets();
         if (rs.level != builtLevel) buildLevel(rs.level);
+        if (rs.level.writings != atlasWritings) {
+            tex.writings(rs.level.writings);
+            atlasWritings = rs.level.writings;
+        }
         if (rs.level.decalVersion != mesh.decalVersion) mesh.buildDecals(rs.level);
 
         setupCamera(rs);
@@ -473,6 +480,19 @@ public final class GLRenderer {
                 t0[5] = KEY_LEN;
                 Mat4.mul(model, 0, t2, 0, t0, 0);
                 part(p, shadowPass, Props.STRING, 0.05f, 0.045f, 0.04f, 0.9f, 0f, 0, 0, 0);
+            } else if (rs.itemType[i] == RenderState.ITEM_BOX) {
+                Mat4.translation(t0, 0, x, 0, z);
+                Mat4.rotationYXZ(t1, 0, (float) (Math.PI / 2 - rs.boxYaw), 0, 0);
+                Mat4.mul(t2, 0, t0, 0, t1, 0);
+                System.arraycopy(t2, 0, model, 0, 16);
+                part(p, shadowPass, Props.BOX_WOOD, 0.075f, 0.034f, 0.016f, 0.4f, 0f, 0, 0, 0);
+                part(p, shadowPass, Props.BOX_VELVET, 0.13f, 0.008f, 0.012f, 0.95f, 0f, 0, 0, 0);
+                part(p, shadowPass, Props.BOX_BRASS, 0.62f, 0.46f, 0.2f, 0.32f, 1f, 0, 0, 0);
+                Mat4.translation(t0, 0, Props.BIRD_X, 0, Props.BIRD_Z);
+                Mat4.mul(t1, 0, t2, 0, t0, 0);
+                Mat4.rotationYXZ(t0, 0, rs.boxSpin, 0, 0);
+                Mat4.mul(model, 0, t1, 0, t0, 0);
+                part(p, shadowPass, Props.BOX_BIRD, 0.42f, 0.39f, 0.34f, 0.35f, 0f, 0, 0, 0);
             } else {
                 Mat4.translation(t0, 0, x, 0, z);
                 Mat4.rotationYXZ(t1, 0, i * 2.4f, 0, 0);

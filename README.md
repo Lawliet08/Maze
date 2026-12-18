@@ -4,6 +4,37 @@ A first-person horror maze game for Android. You're trapped in a dark labyrinth 
 and old tile with a flashlight. Find the keys, unlock the exit door, and get out before the thing
 that walks these halls finds you.
 
+## The story
+
+Twenty years ago you were twelve, and you were playing hide and seek with your little sister
+Wren. You were the seeker. You counted to a hundred, looked for a while, got bored, and went to
+bed. Nobody ever found her. All they found was her music box, on the bottom step of the cellar
+stairs. Tonight it isn't on your shelf. The cellar door is open, and far below, it is playing.
+
+The story is told in seven chapters, one maze each:
+
+| | Chapter | |
+| --- | --- | --- |
+| I | The Cellar | 3 keys |
+| II | The Search | 4 keys |
+| III | Still Hiding | 5 keys |
+| IV | It Counts | 6 keys |
+| V | Growing | 6 keys |
+| VI | One Note Short | 6 keys |
+| VII | Found | no keys: follow the music |
+
+- A card before each chapter tells what happened. Tap to show it all, then tap to go down.
+- Every key you pick up brings a memory back.
+- The words on the walls are different in every chapter, and the handprints get bigger.
+- Whispers in the dark are hints: *warmer* when a key (or the door, or the box) is close,
+  *colder* when it's far away.
+- In the last chapter, someone at the bottom of the maze keeps winding the music box. You hear
+  it the way sound really carries in a maze, round the corners along the way to it, so you can
+  follow it.
+- When you reach the box, you kneel and wind it. You have until it runs down to find her.
+  The game ends one of **two ways**, depending on whether you do. Each ending is remembered, and
+  the title screen changes after you see one.
+
 ## Install
 
 Download [`dist/Hollows.apk`](dist/Hollows.apk) to your phone, open it, and allow
@@ -20,6 +51,7 @@ Download [`dist/Hollows.apk`](dist/Hollows.apk) to your phone, open it, and allo
 | **RUN** (hold) | Sprint. Uses stamina, and it hears you from much farther away |
 | **LIGHT** (tap) | Flashlight on/off. It sees the light from far away; with it off you're nearly blind |
 | Pause button / Back | Pause (quality and brightness are on the pause and title screens) |
+| Tap | Turn the page on chapter cards and endings; wind the music box |
 
 - Each level hides a set of **keys**. Collect them all and the **exit door** unlocks.
   Picking up the last key tells it where you are.
@@ -35,8 +67,8 @@ Download [`dist/Hollows.apk`](dist/Hollows.apk) to your phone, open it, and allo
 - The place is haunted between encounters: knocking inside the walls, whispers, footsteps that
   follow you and stop when you stop, lights dying, something standing at the far end of the
   corridor, new writing on the wall you just walked past.
-- Each level is a larger maze with more keys and a faster stalker. Your deepest level is saved,
-  and you can continue from it.
+- Each chapter is a larger maze with more keys and a faster stalker. The furthest chapter you've
+  reached is saved, and you can continue from it. If it catches you, you start that chapter again.
 
 ## Tech
 
@@ -67,6 +99,7 @@ built offline by `tools/CreatureGen.java`.
     - a scream with its head thrown back
     - sudden spasms that snap its head and twitch its fingers
     - the lunge, in which its jaw drops wide and both hands close in around your face
+    - sitting with its knees drawn up, and a slow, quiet version of the lunge, for the endings
   - `shaders/creature.frag` shades it with dead, mottled skin, rot, veins crawling from the eyes
     and mouth, dried blood run down from the eyes, blackened fingertips, bared gums, and black
     eyes that throw the torchlight back.
@@ -75,10 +108,13 @@ built offline by `tools/CreatureGen.java`.
   - the stalker's senses (sight depends on your light, hearing on path distance) and its states:
     dormant, wander, alert, stare, hunt, search
   - a scare director that paces apparitions, blackouts, sounds and wall writing between chases
-  - level flow
+  - the story flow: chapter cards, memories, the finale at the music box, and the two endings
+- `Story.java`: all of the story's text: the cards, the memories, the writing on the walls,
+  the whispers, the endings.
 - `Sound.java`: real-time 44.1 kHz stereo synthesis with positional voices (distance, panning,
   muffling through walls, head shadow) and a reverb. The ambient bed has a drone, tension strings,
-  wind, lamp hum, your heartbeat and breathing, and static.
+  wind, lamp hum, your heartbeat and breathing, and static. The music box plays a tune that slows
+  as its spring runs down and stops one note short of the end, unless it's allowed to finish.
 - `Maze.java` / `Level.java`: braided recursive-backtracker mazes with rooms and material zones,
   BFS pathfinding, line of sight; lamp, decal and pipe placement.
 - `GameSurface.java`, `HudView.java`, `MainActivity.java`: GL view and loop (capped at 60 fps),

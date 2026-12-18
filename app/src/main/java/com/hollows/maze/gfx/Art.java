@@ -69,6 +69,9 @@ public final class Art {
 
     private static final int BLOOD = Color.rgb(86, 9, 7), BLOOD_DARK = Color.rgb(46, 6, 4);
 
+    /** Height of the band at the top of the atlas that holds the eight writings. */
+    public static final int WRITING_H = 384;
+
     public static Bitmap atlas() {
         Bitmap b = Bitmap.createBitmap(ATLAS, ATLAS, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
@@ -86,8 +89,27 @@ public final class Art {
         // dried, uneven texture over everything painted in blood
         int[] px = new int[ATLAS * ATLAS];
         b.getPixels(px, 0, ATLAS, 0, 0, ATLAS, ATLAS);
-        int[] dr = rect(Level.D_DRAWING, 0);
-        for (int y = 0; y < ATLAS; y++) {
+        dry(px, ATLAS, rect(Level.D_DRAWING, 0));
+        b.setPixels(px, 0, ATLAS, 0, 0, ATLAS, ATLAS);
+        return b;
+    }
+
+    /** Just the band of writings (the top of the atlas), painted with other words. */
+    public static Bitmap writings(String[] texts) {
+        Bitmap b = Bitmap.createBitmap(ATLAS, WRITING_H, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Random r = new Random(666);
+        for (int k = 0; k < texts.length && k < 8; k++) writing(c, rect(Level.D_WRITING, k), texts[k], r);
+        int[] px = new int[ATLAS * WRITING_H];
+        b.getPixels(px, 0, ATLAS, 0, 0, ATLAS, WRITING_H);
+        dry(px, WRITING_H, rect(Level.D_DRAWING, 0));
+        b.setPixels(px, 0, ATLAS, 0, 0, ATLAS, WRITING_H);
+        return b;
+    }
+
+    /** Rows 0..h of the atlas: blood dries uneven and patchy (the drawing is paper, and is left alone). */
+    private static void dry(int[] px, int h, int[] dr) {
+        for (int y = 0; y < h; y++) {
             for (int x = 0; x < ATLAS; x++) {
                 int i = y * ATLAS + x;
                 int a = px[i] >>> 24;
@@ -103,8 +125,6 @@ public final class Art {
                 px[i] = na << 24 | rr << 16 | gg << 8 | bb;
             }
         }
-        b.setPixels(px, 0, ATLAS, 0, 0, ATLAS, ATLAS);
-        return b;
     }
 
     private static float hash(int x, int y) {

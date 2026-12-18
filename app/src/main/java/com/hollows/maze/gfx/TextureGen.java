@@ -97,6 +97,16 @@ public final class TextureGen {
         if (aniso) glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 4f);
     }
 
+    /** Repaints the writings band of the decal atlas with a chapter's words. */
+    public void writings(String[] texts) {
+        Bitmap b = Art.writings(texts);
+        ByteBuffer p = rgba(b, -1);
+        b.recycle();
+        glBindTexture(GL_TEXTURE_2D, decals);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, Art.ATLAS, Art.WRITING_H, GL_RGBA, GL_UNSIGNED_BYTE, p);
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
+
     private static int arrayTex(int levels) {
         int t = Gl.genTexture();
         glBindTexture(GL_TEXTURE_2D_ARRAY, t);

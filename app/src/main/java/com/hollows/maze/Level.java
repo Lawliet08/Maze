@@ -55,11 +55,21 @@ public final class Level {
     public final ArrayList<Pipe> pipes = new ArrayList<>();
     /** Bumped whenever decals change, so the renderer knows to rebuild them. */
     public int decalVersion;
+    /** The words painted on this level's walls (eight, indexed by a writing decal's variant). */
+    public final String[] writings;
+    /** How long the handprints on the walls are, in metres. */
+    private final float handSize;
 
     public static final int[][] DIRS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
     public Level(Maze m, Random r) {
+        this(m, r, WRITINGS, 0.24f);
+    }
+
+    public Level(Maze m, Random r, String[] writings, float handSize) {
         maze = m;
+        this.writings = writings;
+        this.handSize = handSize;
         placeLamps(r);
         placeDecals(r);
         placePipes(r);
@@ -176,8 +186,10 @@ public final class Level {
         int n = walls.size();
         for (int i = 0; i < 6 + r.nextInt(4); i++) {
             int[] f = walls.get(r.nextInt(n));
-            decals.add(wallDecal(f[0], f[1], f[2], 0.9f + r.nextFloat() * 0.8f,
-                    r.nextBoolean() ? D_HAND : D_HAND2, 0, 0.24f, 0.24f, r));
+            // a child's hands stay low on the wall; bigger ones reach higher
+            float lo = 0.45f + (handSize - 0.15f) * 4.5f;
+            decals.add(wallDecal(f[0], f[1], f[2], lo + r.nextFloat() * 0.5f,
+                    r.nextBoolean() ? D_HAND : D_HAND2, 0, handSize, handSize, r));
         }
         for (int i = 0; i < 2 + r.nextInt(2); i++) {
             int[] f = walls.get(r.nextInt(n));

@@ -14,9 +14,13 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 
+import java.util.ArrayList;
+import java.util.Locale;
+
 /**
- * Everything drawn over the 3D view (HUD, title, pause, death and escape screens) and all touch
- * input: left side = floating joystick, right side = drag to look, RUN (hold) and LIGHT (tap).
+ * Everything drawn over the 3D view (HUD, title, pause, death and escape screens, the story's
+ * chapter cards, the finale's prompts and the endings) and all touch input: left side = floating
+ * joystick, right side = drag to look, RUN (hold) and LIGHT (tap).
  */
 public final class HudView extends View {
     public interface Listener {
@@ -36,7 +40,7 @@ public final class HudView extends View {
     private final Paint pShade = new Paint();
     private final RectF rf = new RectF();
     private final Path path = new Path();
-    private final Typeface condensed, serif;
+    private final Typeface condensed, serif, prose, proseItalic;
     private float vw = 1, vh = 1;
     private int shadeH;
 
@@ -48,7 +52,16 @@ public final class HudView extends View {
     private final RectF bQuality = new RectF(), bDim = new RectF(), bBright = new RectF(), bContinue = new RectF(),
             bNew = new RectF(), bQuit = new RectF(), bPause = new RectF();
     private boolean titleButtons, pausedButtons;
-    private int lastBest = -1;
+    private int lastBest = -1, lastEndings = -1, lastLastEnding = -1;
+    // a tap in the finale is a touch that hardly moved
+    private float tapX, tapY, tapT;
+
+    // wrapped text, cached by the identity of the string and the size it was wrapped at
+    private static final int WRAP_CACHE = 24;
+    private final String[] wrapSrc = new String[WRAP_CACHE];
+    private final float[] wrapSize = new float[WRAP_CACHE], wrapW = new float[WRAP_CACHE];
+    private final String[][] wrapOut = new String[WRAP_CACHE][];
+    private int wrapNext;
 
     public HudView(Context ctx, Game game, Game.Input input, GameSurface surface, Listener listener) {
         super(ctx);
@@ -58,6 +71,8 @@ public final class HudView extends View {
         this.listener = listener;
         condensed = Typeface.create("sans-serif-condensed", Typeface.NORMAL);
         serif = Typeface.create(Typeface.SERIF, Typeface.BOLD);
+        prose = Typeface.create(Typeface.SERIF, Typeface.NORMAL);
+        proseItalic = Typeface.create(Typeface.SERIF, Typeface.ITALIC);
         pText.setTypeface(condensed);
         pTitle.setTypeface(serif);
         setHapticFeedbackEnabled(true);
@@ -96,10 +111,12 @@ public final class HudView extends View {
             return;
         }
         titleButtons = pausedButtons = false;
-        if (game.best != lastBest) {
-            // a new deepest level: save it straight away
+        if (game.best != lastBest || game.endingsFound != lastEndings || game.lastEnding != lastLastEnding) {
+            // a new chapter reached, or an ending seen: save it straight away
             if (lastBest >= 0 && listener != null) listener.settingsChanged();
             lastBest = game.best;
+            lastEndings = game.endingsFound;
+            lastLastEnding = game.lastEnding;
         }
         switch (game.state) {
             case Game.TITLE:
@@ -120,8 +137,240 @@ public final class HudView extends View {
                 drawHud(c);
                 drawPaused(c);
                 break;
+            case Game.CARD:
+                drawCard(c);
+                break;
+            case Game.FINALE:
+                drawFinale(c);
+                break;
+            case Game.ENDING:
+                drawEnding(c);
+                break;
         }
         postInvalidateOnAnimation();
+    }
+
+    // ================================================================ text
+
+    /** Breaks a paragraph into lines no wider than maxW at the paint's current size and typeface. */
+    private String[] wrap(Paint p, String s, float maxW) {
+        float size = p.getTextSize();
+        for (int i = 0; i < WRAP_CACHE; i++)
+            if (wrapSrc[i] == s && wrapSize[i] == size && wrapW[i] == maxW) return wrapOut[i];
+        ArrayList<String> lines = new ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        for (String w : s.split(" ")) {
+            if (w.isEmpty()) continue;
+            int keep = line.length();
+            if (keep > 0) line.append(' ');
+            line.append(w);
+            if (keep > 0 && p.measureText(line.toString()) > maxW) {
+                lines.add(line.substring(0, keep));
+                line.setLength(0);
+                line.append(w);
+            }
+        }
+        if (line.length() > 0) lines.add(line.toString());
+        String[] out = lines.toArray(new String[0]);
+        int i = wrapNext;
+        wrapNext = (wrapNext + 1) % WRAP_CACHE;
+        wrapSrc[i] = s;
+        wrapSize[i] = size;
+        wrapW[i] = maxW;
+        wrapOut[i] = out;
+        return out;
+    }
+
+    /** How much of something that fades in at `start` and out after `end` is showing at time t. */
+    private static float envelope(float t, float start, float in, float end, float out) {
+        if (t < start) return 0f;
+        float a = Math.min(1f, (t - start) / in);
+        if (t > end) a *= Math.max(0f, 1f - (t - end) / out);
+        return a;
+    }
+
+    /** The widest a column of story text should be. */
+    private float proseWidth() {
+        return Math.min(vw * 0.72f, u() * 14f);
+    }
+
+    /** Height of a paragraph wrapped by {@link #paragraph} at this size. */
+    private float paragraphHeight(String s, float size, float maxW) {
+        pText.setTypeface(prose);
+        pText.setTextSize(size);
+        float h = wrap(pText, s, maxW).length * size * 1.42f;
+        pText.setTypeface(condensed);
+        return h;
+    }
+
+    /** A centred paragraph of story text with its first line's top at y; returns its height. */
+    private float paragraph(Canvas c, String s, float y, float size, float maxW, int color, boolean italic) {
+        pText.setTypeface(italic ? proseItalic : prose);
+        pText.setTextSize(size);
+        pText.setTextAlign(Paint.Align.CENTER);
+        String[] lines = wrap(pText, s, maxW);
+        float lh = size * 1.42f;
+        for (int i = 0; i < lines.length; i++) {
+            float by = y + size + i * lh;
+            if (Color.alpha(color) > 0) {
+                pText.setColor(Color.argb((int) (Color.alpha(color) * 0.8f), 0, 0, 0));
+                c.drawText(lines[i], vw / 2f + size * 0.05f, by + size * 0.05f, pText);
+                pText.setColor(color);
+                c.drawText(lines[i], vw / 2f, by, pText);
+            }
+        }
+        pText.setTypeface(condensed);
+        return lines.length * lh;
+    }
+
+    /** How far a line of a page has faded in. */
+    private float pageAlpha(int i) {
+        if (i >= game.pageLines) return 0f;
+        if (i < game.pageFrom) return 1f;
+        return Math.min(1f, game.pageLineT / 1.1f);
+    }
+
+    private static String clock(float seconds) {
+        int s = Math.max(0, (int) seconds), h = s / 3600, m = (s / 60) % 60;
+        if (h > 0) return h + " h " + (m < 10 ? "0" : "") + m + " min";
+        return m + " min " + (s % 60 < 10 ? "0" : "") + (s % 60) + " s";
+    }
+
+    // ================================================================ the story
+
+    private void drawCard(Canvas c) {
+        c.drawColor(Color.BLACK);
+        float u = u(), cx = vw / 2f, t = game.stateT;
+        int ch = Math.max(0, Math.min(Story.CHAPTERS - 1, game.chapter));
+        float hin = Math.min(1f, t / 1.2f);
+        pTitle.setTextAlign(Paint.Align.CENTER);
+        pTitle.setTextSize(u * 0.3f);
+        pTitle.setLetterSpacing(0.35f);
+        pTitle.setColor(Color.argb((int) (170 * hin), 150, 22, 18));
+        float hy = vh * 0.13f;
+        c.drawText("CHAPTER " + Story.NUMERALS[ch], cx, hy, pTitle);
+        pTitle.setTextSize(u * 0.8f);
+        pTitle.setLetterSpacing(0.16f);
+        pTitle.setColor(Color.argb((int) (225 * hin), 205, 195, 180));
+        c.drawText(Story.TITLES[ch], cx, hy + u * 0.95f, pTitle);
+
+        // the paragraphs, laid out as if all were showing so nothing moves when the next arrives
+        String[] paras = Story.CARDS[ch];
+        float size = u * 0.33f, maxW = proseWidth(), gap = size * 0.75f, total = 0f;
+        for (String p : paras) total += paragraphHeight(p, size, maxW) + gap;
+        total -= gap;
+        float top = hy + u * 1.5f, bottom = vh * 0.88f;
+        float y = top + Math.max(0f, (bottom - top - total) * 0.4f);
+        for (int i = 0; i < paras.length; i++) {
+            float a = pageAlpha(i);
+            float h = paragraphHeight(paras[i], size, maxW);
+            if (a > 0f) paragraph(c, paras[i], y + (1f - a) * size * 0.4f, size, maxW, Color.argb((int) (235 * a), 205, 197, 186), false);
+            y += h + gap;
+        }
+        if (game.pageLines >= paras.length && game.pageLineT > 1.4f) {
+            int b = (int) ((150 + 70 * Math.sin(now() * 2.4)) * Math.min(1f, (game.pageLineT - 1.4f) / 0.8f));
+            pText.setLetterSpacing(0.25f);
+            text(c, "TAP TO GO DOWN", cx, vh * 0.95f, u * 0.27f, Color.argb(b, 215, 205, 195), Paint.Align.CENTER);
+            pText.setLetterSpacing(0f);
+        }
+    }
+
+    private void drawFinale(Canvas c) {
+        float u = u(), cx = vw / 2f, t = game.finaleT, bt = game.finaleBoxT;
+        pTitle.setTextAlign(Paint.Align.CENTER);
+        switch (game.finalePhase) {
+            case Game.F_KNEEL: {
+                float a = Math.min(1f, Math.max(0f, t - 1.4f) / 0.9f);
+                if (a <= 0f) break;
+                int al = (int) (a * (175 + 60 * Math.sin(now() * 2.4)));
+                pTitle.setTextSize(u * 0.85f);
+                pTitle.setLetterSpacing(0.3f);
+                pTitle.setColor(Color.argb((int) (al * 0.8f), 0, 0, 0));
+                c.drawText(Story.FINALE_WIND, cx + u * 0.05f, vh * 0.3f + u * 0.05f, pTitle);
+                pTitle.setColor(Color.argb(al, 210, 198, 180));
+                c.drawText(Story.FINALE_WIND, cx, vh * 0.3f, pTitle);
+                pText.setLetterSpacing(0.25f);
+                text(c, "TAP", cx, vh * 0.3f + u * 0.6f, u * 0.25f, Color.argb((int) (a * 120), 215, 205, 195), Paint.Align.CENTER);
+                pText.setLetterSpacing(0f);
+                break;
+            }
+            case Game.F_SEEK: {
+                float a = envelope(bt, 0.15f, 0.5f, 3.4f, 1.0f);
+                if (a > 0f) {
+                    pTitle.setTextSize(u * 1.0f);
+                    pTitle.setLetterSpacing(0.3f);
+                    pTitle.setColor(Color.argb((int) (200 * a), 0, 0, 0));
+                    c.drawText(Story.FINALE_FIND, cx + u * 0.05f, vh * 0.3f + u * 0.05f, pTitle);
+                    pTitle.setColor(Color.argb((int) (235 * a), 165, 22, 16));
+                    c.drawText(Story.FINALE_FIND, cx, vh * 0.3f, pTitle);
+                    paragraph(c, Story.FINALE_FIND_SUB, vh * 0.3f + u * 0.25f, u * 0.38f, proseWidth(),
+                            Color.argb((int) (200 * a), 200, 190, 178), true);
+                }
+                float b = envelope(bt, 5.5f, 0.6f, 7.7f, 1.3f);
+                if (b > 0f) paragraph(c, Story.FINALE_HINT, vh * 0.24f, u * 0.44f, proseWidth(), Color.argb((int) (215 * b), 200, 190, 178), true);
+                break;
+            }
+            case Game.F_FOUND: {
+                float[] at = {0.2f, 3f, 7.4f}, until = {2.6f, 6.6f, 11f};
+                for (int i = 0; i < Story.FOUND_LINES.length; i++) {
+                    float a = envelope(t, at[i], 0.9f, until[i], 1.0f);
+                    if (a > 0f) paragraph(c, Story.FOUND_LINES[i], vh * 0.78f, u * (i == 0 ? 0.46f : 0.38f), proseWidth(),
+                            Color.argb((int) (225 * a), 215, 205, 192), i == 0);
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    private void drawEnding(Canvas c) {
+        c.drawColor(Color.BLACK);
+        float u = u(), cx = vw / 2f;
+        int e = Math.max(1, Math.min(2, game.ending));
+        String[] lines = Story.ENDINGS[e];
+        int n = lines.length;
+        float size = u * 0.32f, maxW = proseWidth(), gap = size * 0.7f, total = 0f;
+        for (String l : lines) total += paragraphHeight(l, size, maxW) + gap;
+        total -= gap;
+        float top = vh * 0.08f, bottom = vh * 0.64f;
+        float y = top + Math.max(0f, (bottom - top - total) * 0.5f);
+        for (int i = 0; i < n; i++) {
+            float a = pageAlpha(i);
+            float h = paragraphHeight(lines[i], size, maxW);
+            boolean last = i == n - 1;
+            int col = last && e == Story.ENDING_LOST ? Color.argb((int) (235 * a), 175, 30, 24) : Color.argb((int) (235 * a), 205, 197, 186);
+            if (a > 0f) paragraph(c, lines[i], y + (1f - a) * size * 0.4f, size, maxW, col, last);
+            y += h + gap;
+        }
+        // its name
+        float ta = pageAlpha(n);
+        if (ta > 0f) {
+            pTitle.setTextAlign(Paint.Align.CENTER);
+            pTitle.setTextSize(u * 1.15f);
+            pTitle.setLetterSpacing(0.2f);
+            boolean lost = e == Story.ENDING_LOST;
+            pTitle.setColor(Color.argb((int) (230 * ta), lost ? 150 : 215, lost ? 14 : 205, lost ? 12 : 188));
+            c.drawText(Story.ENDING_TITLE[e], cx, vh * 0.77f, pTitle);
+        }
+        // and what it cost
+        float sa = pageAlpha(n + 1);
+        if (sa > 0f) {
+            int col = Color.argb((int) (170 * sa), 165, 155, 145);
+            int k = game.catches;
+            pText.setLetterSpacing(0.08f);
+            text(c, "it caught you " + k + (k == 1 ? " time" : " times") + "      " + clock(game.storyTime) + " in the dark",
+                    cx, vh * 0.845f, u * 0.3f, col, Paint.Align.CENTER);
+            text(c, "endings found  " + Integer.bitCount(game.endingsFound & 3) + " / 2", cx, vh * 0.895f, u * 0.25f,
+                    Color.argb((int) (120 * sa), 150, 140, 130), Paint.Align.CENTER);
+            pText.setLetterSpacing(0f);
+        }
+        if (game.pageLines >= n + 2 && game.pageLineT > 1.6f) {
+            int b = (int) ((145 + 70 * Math.sin(now() * 2.4)) * Math.min(1f, (game.pageLineT - 1.6f) / 0.8f));
+            pText.setLetterSpacing(0.25f);
+            text(c, "TAP", cx, vh * 0.96f, u * 0.25f, Color.argb(b, 215, 205, 195), Paint.Align.CENTER);
+            pText.setLetterSpacing(0f);
+        }
     }
 
     private void text(Canvas c, String s, float x, float y, float size, int color, Paint.Align a) {
@@ -178,7 +427,15 @@ public final class HudView extends View {
             }
         }
         int sub = Color.argb((int) (200 * in), 175, 165, 155);
-        text(c, "find the keys.   find the door.   don't let it find you.", cx, vh * 0.29f, u * 0.34f, sub, Paint.Align.CENTER);
+        int le = Math.max(0, Math.min(2, game.lastEnding));
+        text(c, Story.TITLE_AFTER[le], cx, vh * 0.29f, u * 0.34f, sub, Paint.Align.CENTER);
+        int found = Integer.bitCount(game.endingsFound & 3);
+        if (found > 0) {
+            pText.setLetterSpacing(0.2f);
+            text(c, "ENDINGS FOUND  " + found + " / 2", cx, vh * 0.345f, u * 0.22f,
+                    Color.argb((int) (120 * in), 150, 140, 130), Paint.Align.CENTER);
+            pText.setLetterSpacing(0f);
+        }
 
         // start
         int best = game.best;
@@ -186,7 +443,7 @@ public final class HudView extends View {
         float by = vh * 0.72f;
         if (best > 1) {
             float bh = u * 0.8f, gap = u * 0.35f;
-            String cont = "CONTINUE  \u00b7  LEVEL " + best;
+            String cont = "CONTINUE  \u00b7  CHAPTER " + Story.NUMERALS[Math.min(best, Story.CHAPTERS) - 1];
             float bw = Math.max(buttonWidth(cont, bh), buttonWidth("NEW GAME", bh));
             bContinue.set(cx - gap / 2 - bw, by - bh / 2, cx - gap / 2, by + bh / 2);
             bNew.set(cx + gap / 2, by - bh / 2, cx + gap / 2 + bw, by + bh / 2);
@@ -301,14 +558,22 @@ public final class HudView extends View {
             c.drawRect(rf, pUi);
         }
 
-        // message
+        // message: a line in capitals, and sometimes something remembered under it
         float mt = game.msgT;
-        if (mt > 0f) {
+        String head = game.msgHead, body = game.msgBody;
+        if (mt > 0f && head != null) {
             float fadeIn = Math.min(1f, (game.msgDur - mt) / 0.3f), fadeOut = Math.min(1f, mt / 0.8f);
-            int a = (int) (230 * Math.max(0f, Math.min(fadeIn, fadeOut)));
+            float a = Math.max(0f, Math.min(fadeIn, fadeOut));
             pText.setLetterSpacing(0.12f);
-            shadowText(c, game.msg, vw / 2f, vh * 0.8f, u * 0.36f, Color.argb(a, 215, 205, 195));
+            float hy = body == null ? vh * 0.8f : vh * 0.72f;
+            shadowText(c, head, vw / 2f, hy, u * 0.36f, Color.argb((int) (230 * a), 215, 205, 195));
             pText.setLetterSpacing(0f);
+            if (body != null) {
+                // the second part fades in a moment later
+                float a2 = a * Math.min(1f, Math.max(0f, game.msgDur - mt - 0.5f) / 0.8f);
+                if (a2 > 0f) paragraph(c, body, hy + u * 0.22f, u * 0.32f, Math.min(vw * 0.6f, u * 12f),
+                        Color.argb((int) (220 * a2), 200, 190, 178), true);
+            }
         }
 
         // joystick
@@ -377,7 +642,8 @@ public final class HudView extends View {
         pTitle.setColor(Color.argb(a, 140, 10, 8));
         float j = t < 1.2f ? (float) Math.sin(t * 70) * u * 0.03f : 0f;
         c.drawText("IT FOUND YOU", cx + j, vh * 0.42f, pTitle);
-        text(c, "level " + game.level + "      deepest " + game.best, cx, vh * 0.55f, u * 0.36f,
+        int ch = Math.max(0, Math.min(Story.CHAPTERS - 1, game.chapter));
+        text(c, "chapter " + Story.NUMERALS[ch] + "   \u00b7   " + Story.TITLES[ch].toLowerCase(Locale.ROOT), cx, vh * 0.55f, u * 0.36f,
                 Color.argb((int) (a * 0.7f), 170, 160, 150), Paint.Align.CENTER);
         if (t > 1.5f) {
             int b = (int) (140 + 100 * Math.sin(t * 2.6));
@@ -386,19 +652,11 @@ public final class HudView extends View {
     }
 
     private void drawEscaped(Canvas c) {
-        float cx = vw / 2f, t = game.stateT, u = u();
-        int a = (int) Math.min(255, Math.max(0f, t - 0.6f) * 220);
-        pTitle.setTextSize(u * 1.0f);
-        pTitle.setLetterSpacing(0.14f);
-        pTitle.setTextAlign(Paint.Align.CENTER);
-        pTitle.setColor(Color.argb(a, 205, 195, 175));
-        c.drawText("YOU GOT OUT", cx, vh * 0.4f, pTitle);
-        text(c, "...but the stairs only lead further down.", cx, vh * 0.52f, u * 0.36f,
-                Color.argb((int) (a * 0.75f), 160, 150, 140), Paint.Align.CENTER);
-        if (t > 1.5f) {
-            int b = (int) (140 + 100 * Math.sin(t * 2.6));
-            text(c, "TAP TO GO DOWN TO LEVEL " + (game.level + 1), cx, vh * 0.72f, u * 0.45f, Color.argb(b, 220, 210, 200), Paint.Align.CENTER);
-        }
+        // through the door, and down the stairs to the next chapter
+        float t = game.stateT, u = u();
+        float a = envelope(t, 1.0f, 0.8f, 2.7f, 0.6f);
+        if (a > 0f) paragraph(c, "the stairs only lead further down.", vh * 0.47f, u * 0.38f, proseWidth(),
+                Color.argb((int) (200 * a), 175, 165, 152), true);
     }
 
     private void drawPaused(Canvas c) {
@@ -469,7 +727,7 @@ public final class HudView extends View {
         int action = e.getActionMasked();
         int idx = e.getActionIndex();
         int state = game.state;
-        if (state != Game.PLAY) releaseAll();
+        if (state != Game.PLAY && state != Game.FINALE) releaseAll();
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
@@ -500,16 +758,27 @@ public final class HudView extends View {
                         break;
                     case Game.DEAD:
                     case Game.ESCAPED:
+                    case Game.CARD:
+                    case Game.ENDING:
                         input.tap();
                         break;
                     case Game.PLAY:
                         playDown(id, x, y);
                         break;
+                    case Game.FINALE:
+                        // on your knees: only looking, and a tap
+                        if (lookId < 0) {
+                            lookId = id;
+                            lookLastX = tapX = x;
+                            lookLastY = tapY = y;
+                            tapT = now();
+                        }
+                        break;
                 }
                 break;
             }
             case MotionEvent.ACTION_MOVE: {
-                if (state != Game.PLAY) break;
+                if (state != Game.PLAY && state != Game.FINALE) break;
                 float sens = 4.2f / vw, psens = sens * 0.7f;
                 for (int i = 0; i < e.getPointerCount(); i++) {
                     int id = e.getPointerId(i);
@@ -545,7 +814,11 @@ public final class HudView extends View {
                     joyId = -1;
                     updateStick();
                 }
-                if (id == lookId) lookId = -1;
+                if (id == lookId) {
+                    if (state == Game.FINALE && Math.hypot(e.getX(idx) - tapX, e.getY(idx) - tapY) < u() * 0.4f
+                            && now() - tapT < 0.5f) input.tap();
+                    lookId = -1;
+                }
                 if (id == runId) {
                     runId = -1;
                     input.sprint = false;

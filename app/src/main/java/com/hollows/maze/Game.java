@@ -4,7 +4,6 @@ import com.hollows.maze.gfx.CreaturePose;
 import com.hollows.maze.gfx.RenderState;
 
 import java.util.ArrayList;
-import java.util.Locale;
 import java.util.Random;
 
 /**
@@ -13,9 +12,16 @@ import java.util.Random;
  * behind you, lights dying, something standing at the end of the corridor, new writing on the
  * wall you just walked past). Positions are in tiles; {@link #rs} is refreshed every frame in
  * metres for the renderer.
+ *
+ * The story ({@link Story}) runs through it: a card before each chapter, memories with the keys,
+ * the words on the walls, and in the last chapter a music box at the bottom of the maze, where
+ * the game ends one of two ways.
  */
 public final class Game {
-    public static final int TITLE = 0, PLAY = 1, CAUGHT = 2, DEAD = 3, ESCAPED = 4, PAUSED = 5;
+    public static final int TITLE = 0, PLAY = 1, CAUGHT = 2, DEAD = 3, ESCAPED = 4, PAUSED = 5, CARD = 6, FINALE = 7,
+            ENDING = 8;
+    /** The scene at the music box: kneel, wind it, look for her, and how it turns out. */
+    public static final int F_KNEEL = 0, F_WIND = 1, F_SEEK = 2, F_FOUND = 3, F_LOST = 4;
     public static final int CMD_PAUSE = 1, CMD_RESUME = 2, CMD_QUIT = 3, CMD_NEW = 4, CMD_CONTINUE = 5;
 
     public interface Haptics {
@@ -100,12 +106,27 @@ public final class Game {
     public volatile float battery = 1f, stamina = 1f;
     public volatile boolean light = true;
     public volatile String msg = "";
+    /** The message split at its line break: a heading, and the line under it (or null). */
+    public volatile String msgHead = "", msgBody;
     public volatile float msgT, msgDur = 1f;
     public volatile float stateT;
     public volatile float levelTime;
     public volatile boolean exhausted;
     public volatile int quality = 1;
     public volatile float brightness = 1f;
+
+    // ---------------------------------------------------------------- the story, read by the HUD
+    public volatile int chapter;
+    /** A page of lines shown one at a time (chapter cards, endings): how many, which are still fading in, since when. */
+    public volatile int pageLines, pageFrom;
+    public volatile float pageLineT;
+    public volatile int finalePhase;
+    /** Time in the finale's current phase, and how far the box has played since it was wound. */
+    public volatile float finaleT, finaleBoxT = -1f;
+    public volatile int ending, endingsFound, lastEnding;
+    /** Over the whole story: how many times it caught you, and how long you spent down there. */
+    public volatile int catches;
+    public volatile float storyTime;
 
     // ---------------------------------------------------------------- world
     Maze maze;
@@ -154,6 +175,18 @@ public final class Game {
     // title scene
     private float titleFlickT = 4f, titleDist, titleMax;
     private int titleDir;
+
+    // story pages
+    private int pageTotal;
+    private float pageNext;
+
+    // the last chapter: the music box, the scene in front of it
+    private boolean finaleLevel;
+    private float boxX, boxY, boxYaw, boxSpin, boxCycleT, boxPlayIn, boxMusicT = 99f, beaconT;
+    private float kneelX, kneelY, kneelFromX, kneelFromY, eyeY = 1.62f, fBoxGame, fFoundBox;
+    private boolean fShowC, fLookAt, gentleLunge;
+    private float fEyeGlow;
+    private int fCue;
 
     public Game(Sound snd, Haptics hap) {
         this.snd = snd;
@@ -204,7 +237,11 @@ public final class Game {
         fade = 0f;
         fear = 0f;
         lunge = 0f;
+        gentleLunge = false;
         redFlash = 0f;
+        flashDim = 1f;
+        eyeY = 1.62f;
+        fShowC = false;
         rs.level = lvl;
     }
 
@@ -217,25 +254,108 @@ public final class Game {
     public void newGame() {
         level = 1;
         battery = 1f;
-        startLevel();
+        catches = 0;
+        storyTime = 0f;
+        showCard();
+    }
+
+    /** The chapter's card: its paragraphs come up one at a time over black. */
+    private void showCard() {
+        level = Math.max(1, Math.min(level, Story.CHAPTERS));
+        chapter = Story.chapterIndex(level);
+        state = CARD;
+        stateT = 0f;
+        snd.clearVoices();
+        snd.master = 1f;
+        fade = 1f;
+        msgT = 0f;
+        startPage(Story.CARDS[chapter].length, 0.9f);
+    }
+
+    private void updateCard(float dt, Input in) {
+        fade = 1f;
+        snd.listener(px, py, pa);
+        snd.droneVol = 0.35f;
+        snd.windVol = 0.25f;
+        snd.tension = 0f;
+        snd.heartVol = 0f;
+        snd.staticVol = 0f;
+        snd.breathVol = 0f;
+        snd.humVol = 0f;
+        int shown = pageLines;
+        if (updatePage(dt, 2.7f, in.tapCount > 0 && stateT > 0.4f)) {
+            startLevel();
+            return;
+        }
+        if (shown < pageTotal && pageLines == pageTotal) cardCue();
+    }
+
+    private static final int[] CARD_CUES = {Sound.MUSICBOX, Sound.SLAM, Sound.WHISPER, Sound.CLICKS, Sound.CRACK,
+            Sound.MUSICBOX, Sound.MUSICBOX};
+
+    /** A sound under the last line of each card: far below, or right behind you. */
+    private void cardCue() {
+        int s = CARD_CUES[chapter];
+        float c = (float) Math.cos(pa), sn = (float) Math.sin(pa);
+        if (s == Sound.WHISPER) snd.playAt(s, 0.5f, px - c * 0.8f, py - sn * 0.8f, 0f);
+        else if (s == Sound.CRACK) snd.playAt(s, 0.8f, px - sn * 1.5f, py + c * 1.5f, 0.2f);
+        else snd.playAt(s, s == Sound.MUSICBOX ? 0.9f : 0.7f, px + c * 4f, py + sn * 4f, 0.7f);
+    }
+
+    private void startPage(int total, float firstDelay) {
+        pageTotal = total;
+        pageLineT = 0f;
+        pageFrom = 0;
+        pageLines = 0;
+        pageNext = firstDelay;
+    }
+
+    /**
+     * Shows the page's next line when it is due. A tap shows the rest at once; once they are all
+     * showing, a tap turns the page (returns true).
+     */
+    private boolean updatePage(float dt, float interval, boolean tapped) {
+        pageLineT += dt;
+        pageNext -= dt;
+        if (pageLines < pageTotal && pageNext <= 0f) {
+            pageLineT = 0f;
+            pageFrom = pageLines;
+            pageLines++;
+            pageNext = interval;
+        }
+        if (tapped) {
+            if (pageLines < pageTotal) {
+                pageLineT = 0f;
+                pageFrom = pageLines;
+                pageLines = pageTotal;
+            } else if (pageLineT > 0.6f) return true;
+        }
+        return false;
     }
 
     void startLevel() {
-        int cells = Math.min(5 + level * 2, 17);
+        chapter = Story.chapterIndex(level);
+        finaleLevel = level >= Story.FINALE;
+        int cells = finaleLevel ? 15 : Math.min(5 + level * 2, 17);
         maze = new Maze(cells, cells, rnd);
         int[] d = maze.bfs(1, 1, null);
         maze.placeExit(d);
-        lvl = new Level(maze, rnd);
+        lvl = new Level(maze, rnd, Story.WRITINGS[chapter], Story.HANDS[chapter]);
         rs.level = lvl;
         exitOpen = false;
         doorOpen = 0f;
         doorSounded = false;
-        keysNeeded = Math.min(2 + level, 6);
+        keysNeeded = finaleLevel ? 0 : Math.min(2 + level, 6);
         keysGot = 0;
         hauntWritings.clear();
         writings = 0;
-        musicBoxPlayed = false;
+        // in the last chapter the only music box is the real one
+        musicBoxPlayed = finaleLevel;
         wantPhantomT = 0f;
+        eyeY = 1.62f;
+        gentleLunge = false;
+        fShowC = false;
+        snd.boxResolve = false;
 
         px = 1.5f;
         py = 1.5f;
@@ -285,12 +405,29 @@ public final class Game {
             placed.add(new int[]{pick % maze.w, pick / maze.w});
             items.add(new Item(pick % maze.w + 0.5f, pick / maze.w + 0.5f, RenderState.ITEM_KEY));
         }
-        keysNeeded = Math.max(1, placed.size());
+        if (!finaleLevel) keysNeeded = Math.max(1, placed.size());
         int bats = Math.min(2 + level / 2, 4);
         for (int k = 0; k < bats && !others.isEmpty(); k++) {
             int i = others.remove(rnd.nextInt(others.size()));
             items.add(new Item(i % maze.w + 0.5f + (rnd.nextFloat() - 0.5f) * 0.3f,
                     i / maze.w + 0.5f + (rnd.nextFloat() - 0.5f) * 0.3f, RenderState.ITEM_BATTERY));
+        }
+
+        if (finaleLevel) {
+            // the music box, on the floor in front of the last door, facing back up the corridor
+            int edx = Level.DIRS[maze.exitDir][0], edy = Level.DIRS[maze.exitDir][1];
+            boxX = fx + 0.5f - edx * 0.3f;
+            boxY = fy + 0.5f - edy * 0.3f;
+            boxYaw = (float) Math.atan2(edy, edx);
+            items.add(new Item(boxX, boxY, RenderState.ITEM_BOX));
+            boxCycleT = 3f;
+            boxPlayIn = -1f;
+            boxMusicT = 99f;
+            beaconT = 0f;
+            snd.beaconX = boxX;
+            snd.beaconY = boxY;
+            snd.beaconMuffle = 0.8f;
+            snd.beaconGain = 1f;
         }
 
         // the creature starts far away and lies still for a while
@@ -301,7 +438,7 @@ public final class Game {
         cy = si / maze.w + 0.5f;
         cyaw = rnd.nextFloat() * 6.2832f;
         cs = C_DORMANT;
-        cTimer = Math.max(8f, 24f - level * 3f);
+        cTimer = finaleLevel ? 16f : Math.max(8f, 24f - level * 3f);
         calmT = 0f;
         lastStareEnd = -99f;
         sinceSeen = 99f;
@@ -327,13 +464,17 @@ public final class Game {
         state = PLAY;
         stateT = 0f;
         levelTime = 0f;
-        say("LEVEL " + level + "   -   FIND " + keysNeeded + " KEYS", 4.5f);
+        String head = Story.NUMERALS[chapter] + "   -   " + Story.TITLES[chapter] + "\n";
+        say(head + (finaleLevel ? "FOLLOW THE MUSIC" : "FIND " + keysNeeded + " KEYS"), 5f);
     }
 
     void say(String s, float seconds) {
+        int nl = s.indexOf('\n');
         msg = s;
-        msgT = seconds;
+        msgBody = nl < 0 ? null : s.substring(nl + 1);
+        msgHead = nl < 0 ? s : s.substring(0, nl);
         msgDur = seconds;
+        msgT = seconds;
     }
 
     public void pause() {
@@ -353,8 +494,10 @@ public final class Game {
     public void quitToTitle() {
         snd.clearVoices();
         snd.master = 1f;
+        snd.boxResolve = false;
         state = TITLE;
         stateT = 0f;
+        msgT = 0f;
         buildTitle();
     }
 
@@ -369,9 +512,9 @@ public final class Game {
         else if (in.command == CMD_QUIT) quitToTitle();
         else if (in.command == CMD_NEW && state == TITLE) newGame();
         else if (in.command == CMD_CONTINUE && state == TITLE) {
-            level = Math.max(1, best);
+            level = Math.max(1, Math.min(best, Story.CHAPTERS));
             battery = 1f;
-            startLevel();
+            showCard();
         }
         time += dt;
         stateT += dt;
@@ -384,7 +527,18 @@ public final class Game {
                 break;
             case PLAY:
                 levelTime += dt;
+                storyTime += dt;
                 updatePlay(dt, in);
+                break;
+            case CARD:
+                updateCard(dt, in);
+                break;
+            case FINALE:
+                storyTime += dt;
+                updateFinale(dt, in);
+                break;
+            case ENDING:
+                updateEnding(dt, in);
                 break;
             case CAUGHT:
                 updateCaught(dt);
@@ -410,9 +564,10 @@ public final class Game {
                 snd.breathVol = 0.2f;
                 snd.breathRate = 0.25f;
                 walkIntoLight(dt);
-                if (in.tapCount > 0 && stateT > 1.5f) {
+                // down the stairs, to the next chapter
+                if (stateT > 3.4f || in.tapCount > 0 && stateT > 1.4f) {
                     level++;
-                    startLevel();
+                    showCard();
                 }
                 break;
             case PAUSED:
@@ -432,23 +587,33 @@ public final class Game {
         beamPitch = -0.04f + (float) (Math.sin(t * 0.29) * 0.025);
         rs.roll = (float) Math.sin(t * 0.21) * 0.01f;
         // every so often the light dies for a moment; when it comes back the thing is closer
+        // (once you have found her, she only sits there)
+        boolean resting = lastEnding == Story.ENDING_FOUND;
+        float restAt = Math.min(titleMax, 3f);
+        if (resting && titleDist != restAt) {
+            titleDist = restAt;
+            placeTitleCreature();
+        }
         titleFlickT -= dt;
         flick = 1f;
         if (titleFlickT < 0.35f) flick = titleFlickT > 0.25f ? 0.25f : titleFlickT > 0.12f ? 0f : 0.4f;
         if (titleFlickT < 0.2f && titleFlickT + dt >= 0.2f) {
-            titleDist -= 0.8f;
-            if (titleDist < 1.9f) titleDist = titleMax;
-            placeTitleCreature();
+            if (!resting) {
+                titleDist -= 0.8f;
+                if (titleDist < 1.9f) titleDist = titleMax;
+                placeTitleCreature();
+            }
             snd.play(Sound.CLICK, 0.25f, 0.3f);
         }
         if (titleFlickT <= 0f) titleFlickT = 5f + rnd.nextFloat() * 4f;
         cAnim += dt;
-        animState = CreaturePose.STARE;
+        animState = resting ? CreaturePose.REST : CreaturePose.STARE;
+        boolean close = !resting && titleDist < 3f;
         snd.droneVol = 0.6f;
         snd.windVol = 0.4f;
-        snd.tension = titleDist < 3f ? 0.5f : 0.1f;
+        snd.tension = close ? 0.5f : 0.1f;
         snd.heartVol = 0f;
-        snd.staticVol = titleDist < 3f ? 0.15f : 0f;
+        snd.staticVol = close ? 0.15f : 0f;
         snd.staticX = cx;
         snd.staticY = cy;
         snd.breathVol = 0f;
@@ -530,7 +695,7 @@ public final class Game {
 
         // ---- items
         for (Item it : items) {
-            if (!it.alive) continue;
+            if (!it.alive || it.type == RenderState.ITEM_BOX) continue;
             float dx = it.x - px, dy = it.y - py;
             if (dx * dx + dy * dy > 0.48f * 0.48f) continue;
             it.alive = false;
@@ -550,12 +715,26 @@ public final class Game {
                         lostT = 6f;
                     } else cTimer = Math.min(cTimer, 1f);
                 } else {
-                    say("KEY " + keysGot + " OF " + keysNeeded + "      " + KEY_LINES[rnd.nextInt(KEY_LINES.length)], 4.5f);
+                    // each key brings something back
+                    String[] mem = Story.MEMORIES[chapter];
+                    String head = "KEY " + keysGot + " OF " + keysNeeded + "\n";
+                    if (keysGot - 1 < mem.length) say(head + mem[keysGot - 1], 7.5f);
+                    else say(head + KEY_LINES[rnd.nextInt(KEY_LINES.length)], 4.5f);
                 }
             } else {
                 battery = Math.min(1f, battery + 0.55f);
                 snd.play(Sound.BATTERY, 0.8f, 0f);
                 say("BATTERY", 1.5f);
+            }
+        }
+
+        // ---- the music box, in the last chapter: follow it down, and kneel in front of it
+        if (finaleLevel) {
+            updateBoxMusic(dt);
+            float bdx = boxX - px, bdy = boxY - py;
+            if (bdx * bdx + bdy * bdy < 0.75f * 0.75f) {
+                startFinale();
+                return;
             }
         }
 
@@ -579,7 +758,7 @@ public final class Game {
                 escape();
                 return;
             }
-        } else if (fd < 0.75f && lockedT <= 0f) {
+        } else if (!finaleLevel && fd < 0.75f && lockedT <= 0f) {
             lockedT = 4f;
             snd.playAt(Sound.LOCKED, 0.8f, faceX, faceY, 0f);
             int left = keysNeeded - keysGot;
@@ -601,7 +780,7 @@ public final class Game {
     private void escape() {
         state = ESCAPED;
         stateT = 0f;
-        if (level + 1 > best) best = level + 1;
+        if (level + 1 > best) best = Math.min(level + 1, Story.CHAPTERS);
         snd.clearVoices();
         snd.play(Sound.DOOR, 0.5f, 0f);
         scare = S_NONE;
@@ -979,6 +1158,7 @@ public final class Game {
     private void caught() {
         state = CAUGHT;
         stateT = 0f;
+        catches++;
         light = true;
         lunge = 0.001f;
         caughtYaw0 = pa;
@@ -1161,8 +1341,35 @@ public final class Game {
         float side = rnd.nextBoolean() ? 1f : -1f;
         snd.play(Sound.WHISPER, 0.5f, 0.8f * side);
         snd.playAt(Sound.WHISPER, 0.45f, px - (float) Math.cos(pa) * 0.7f, py - (float) Math.sin(pa) * 0.7f, 0f);
-        if (rnd.nextFloat() < 0.5f) say(KEY_LINES[rnd.nextInt(KEY_LINES.length)].toLowerCase(Locale.ROOT), 2.5f);
+        if (rnd.nextFloat() < 0.6f) say(whisperLine(), 2.8f);
         scareFear = Math.max(scareFear, 0.3f);
+    }
+
+    /** Hide and seek: warmer when you are close to something worth finding, colder when far away. */
+    private String whisperLine() {
+        int near = nearestGoal();
+        if (near >= 0 && rnd.nextBoolean()) {
+            if (near <= 6) return "warmer...";
+            if (near >= 16) return "colder...";
+        }
+        return Story.WHISPERS[rnd.nextInt(Story.WHISPERS.length)];
+    }
+
+    /** Path distance (tiles) to the nearest key, the open door or the music box; -1 if none. */
+    private int nearestGoal() {
+        if (distPlayer == null) return -1;
+        int best = -1;
+        for (Item it : items) {
+            if (!it.alive || it.type == RenderState.ITEM_BATTERY) continue;
+            int v = distPlayer[(int) it.y * maze.w + (int) it.x];
+            if (v >= 0 && (best < 0 || v < best)) best = v;
+        }
+        if (exitOpen) {
+            int fx = maze.exitX + Level.DIRS[maze.exitDir][0], fy = maze.exitY + Level.DIRS[maze.exitDir][1];
+            int v = distPlayer[fy * maze.w + fx];
+            if (v >= 0 && (best < 0 || v < best)) best = v;
+        }
+        return best;
     }
 
     private void startSteps() {
@@ -1449,7 +1656,7 @@ public final class Game {
         shake = Math.max(0f, shake - dt * 1.5f);
 
         snd.listener(px, py, pa);
-        snd.droneVol = 0.6f + 0.4f * fear;
+        snd.droneVol = (finaleLevel ? 0.32f : 0.6f) + 0.4f * fear;
         snd.tension = fear;
         snd.heartBpm = 62f + 105f * fear + (sprinting ? 18f : 0f);
         snd.heartVol = 0.1f + 0.85f * fear;
@@ -1458,9 +1665,427 @@ public final class Game {
         snd.staticY = cy;
         snd.breathVol = (1f - stamina) * 0.9f + fear * 0.35f;
         snd.breathRate = 0.28f + 0.5f * (1f - stamina) + 0.35f * fear;
-        snd.windVol = 0.45f;
+        snd.windVol = finaleLevel ? 0.3f : 0.45f;
         if (fear > 0.75f && ((int) (time * snd.heartBpm / 60f)) != ((int) ((time - dt) * snd.heartBpm / 60f)))
             hap.buzz(30, (int) (50 + 150 * fear));
+    }
+
+    // ================================================================ the last chapter
+
+    /** Someone winds the box at the bottom of the maze, over and over, and it plays until it runs down. */
+    private void updateBoxMusic(float dt) {
+        beaconT -= dt;
+        if (beaconT <= 0f) {
+            beaconT = 0.2f;
+            updateBeacon();
+        }
+        boxCycleT -= dt;
+        if (boxCycleT <= 0f) {
+            boxCycleT = 17.5f;
+            snd.playBeacon(Sound.WIND, 0.8f);
+            boxPlayIn = 1.6f;
+        }
+        if (boxPlayIn > 0f) {
+            boxPlayIn -= dt;
+            if (boxPlayIn <= 0f) {
+                snd.playBeacon(Sound.MUSICBOX, 1f);
+                boxMusicT = 0f;
+            }
+        }
+        spinBird(dt);
+    }
+
+    /** The little bird on the box turns while the tune plays, slowing as the spring runs down. */
+    private void spinBird(float dt) {
+        boxMusicT += dt;
+        if (boxMusicT < 11.8f) boxSpin += dt * 2.4f * (1f - boxMusicT / 14f);
+    }
+
+    /**
+     * Where the music box is heard from: straight from the box when you can see it, otherwise
+     * from as far along the path to it as you can see, as loud as the length of that path allows.
+     * Sound goes round the corners of the maze, so following it leads you there.
+     */
+    private void updateBeacon() {
+        float sx = boxX, sy = boxY, path, muffle;
+        boolean direct = maze.lineOfSight(px, py, boxX, boxY);
+        int w = maze.w;
+        int pd = distPlayer == null ? -1 : distPlayer[(int) boxY * w + (int) boxX];
+        if (direct || pd < 0) {
+            path = (float) Math.hypot(boxX - px, boxY - py);
+            muffle = direct ? 0f : 0.8f;
+        } else {
+            int x = (int) boxX, y = (int) boxY;
+            for (int guard = 0; guard < w * maze.h; guard++) {
+                int here = distPlayer[y * w + x];
+                if (here <= 1) break;
+                int nx = x, ny = y;
+                for (int[] o : Level.DIRS) {
+                    int ax = x + o[0], ay = y + o[1];
+                    if (maze.solid(ax, ay)) continue;
+                    int v = distPlayer[ay * w + ax];
+                    if (v >= 0 && v < here) {
+                        nx = ax;
+                        ny = ay;
+                        break;
+                    }
+                }
+                if (nx == x && ny == y) break;
+                x = nx;
+                y = ny;
+                if (maze.lineOfSight(px, py, x + 0.5f, y + 0.5f)) break;
+            }
+            sx = x + 0.5f;
+            sy = y + 0.5f;
+            path = pd;
+            muffle = 0.35f;
+        }
+        float los = (float) Math.hypot(sx - px, sy - py);
+        // it falls off with the length of the path, and more gently than other sounds: it carries
+        float want = 1f / (float) Math.sqrt(1f + 0.05f * path * path);
+        float have = 1f / (float) Math.sqrt(1f + 0.28f * los * los);
+        snd.beaconX = sx;
+        snd.beaconY = sy;
+        snd.beaconMuffle = muffle;
+        snd.beaconGain = Math.min(4f, want / have);
+    }
+
+    /** At the box: on your knees, the light on it. */
+    private void startFinale() {
+        state = FINALE;
+        stateT = 0f;
+        finalePhase = F_KNEEL;
+        finaleT = 0f;
+        finaleBoxT = -1f;
+        fBoxGame = 0f;
+        snd.clearVoices();
+        snd.boxResolve = false;
+        snd.beaconX = boxX;
+        snd.beaconY = boxY;
+        snd.beaconMuffle = 0f;
+        snd.beaconGain = 1f;
+        boxMusicT = 99f;
+        light = true;
+        battery = Math.max(battery, 0.5f);
+        vx = vy = 0f;
+        scare = S_NONE;
+        forcedOff = 0f;
+        flashDim = 1f;
+        dipT = 0f;
+        phantomVanish = 0f;
+        msgT = 0f;
+        lunge = 0f;
+        gentleLunge = false;
+        fShowC = false;
+        fLookAt = true;
+        fEyeGlow = 0.7f;
+        fCue = 0;
+        int edx = Level.DIRS[maze.exitDir][0], edy = Level.DIRS[maze.exitDir][1];
+        kneelFromX = px;
+        kneelFromY = py;
+        kneelX = boxX + edx * 0.4f;
+        kneelY = boxY + edy * 0.4f;
+        hap.buzz(40, 80);
+    }
+
+    private void updateFinale(float dt, Input in) {
+        finaleT += dt;
+        fade = Math.max(0f, fade - dt * 0.6f);
+        flick = 1f;
+        // no walking now: only looking
+        if (finalePhase != F_LOST || finaleT < 2.6f) {
+            pa += in.dyaw;
+            pitch = clamp(pitch + in.dpitch, -0.95f, 0.6f);
+        }
+        float k = smooth(0f, 1.6f, stateT);
+        px = kneelFromX + (kneelX - kneelFromX) * k;
+        py = kneelFromY + (kneelY - kneelFromY) * k;
+        eyeY += (1.08f - eyeY) * Math.min(1f, dt * 2.2f);
+        bobAmt *= Math.max(0f, 1f - dt * 5f);
+        light = true;
+        battery = Math.max(battery, 0.5f);
+        shake = Math.max(0f, shake - dt * 1.5f);
+        staticAmt = 0f;
+
+        switch (finalePhase) {
+            case F_KNEEL:
+                if (stateT < 2f) {
+                    // the eyes go down to it
+                    float want = (float) Math.atan2(boxY - kneelY, boxX - kneelX), a = Math.min(1f, dt * 3f);
+                    pa += wrap(want - pa) * a;
+                    pitch += (-0.82f - pitch) * a;
+                }
+                fear += (0.25f - fear) * Math.min(1f, dt);
+                if (finaleT > 1.4f && in.tapCount > 0) {
+                    finalePhase = F_WIND;
+                    finaleT = 0f;
+                    snd.playAt(Sound.WIND, 0.9f, boxX, boxY, 0f);
+                    hap.buzz(30, 60);
+                    placeSeeker();
+                }
+                break;
+            case F_WIND:
+                if (finaleT > 1.5f) {
+                    finalePhase = F_SEEK;
+                    finaleT = 0f;
+                    fBoxGame = 0f;
+                    finaleBoxT = 0f;
+                    snd.boxResolve = false;
+                    snd.playAt(Sound.BOX_FULL, 0.9f, boxX, boxY, 0f);
+                    boxMusicT = 0f;
+                    fShowC = true;
+                }
+                break;
+            case F_SEEK:
+                seek(dt);
+                break;
+            case F_FOUND:
+                foundHer(dt);
+                break;
+            case F_LOST:
+                lostHer(dt);
+                break;
+        }
+        if (state != FINALE) return;
+        spinBird(dt);
+        beamYaw += wrap(pa - beamYaw) * Math.min(1f, dt * 11f);
+        beamPitch += (pitch - beamPitch) * Math.min(1f, dt * 11f);
+        updateLamps(dt);
+        snd.listener(px, py, pa);
+        boolean tense = finalePhase == F_SEEK || finalePhase == F_LOST;
+        snd.droneVol = 0.25f + 0.3f * fear;
+        snd.windVol = 0.2f;
+        snd.tension = tense ? 0.25f + 0.4f * fear : 0f;
+        snd.heartVol = tense ? 0.2f + 0.5f * fear : 0.1f;
+        snd.heartBpm = 64f + 70f * fear;
+        snd.staticVol = 0f;
+        snd.breathVol = 0.12f + 0.2f * fear;
+        snd.breathRate = 0.25f + 0.3f * fear;
+    }
+
+    /**
+     * She comes to stand behind you while you wind it: a few steps back the way you came, where you
+     * could see her if you turned round (and not where you are looking now).
+     */
+    private void placeSeeker() {
+        int kx = (int) kneelX, ky = (int) kneelY;
+        int[] dk = maze.bfs(kx, ky, null);
+        float bdx = boxX - kneelX, bdy = boxY - kneelY, bl = (float) Math.hypot(bdx, bdy);
+        bdx /= bl;
+        bdy /= bl;
+        float vx0 = (float) Math.cos(pa), vy0 = (float) Math.sin(pa);
+        float bestScore = -1e9f, bx = -1f, by = -1f;
+        for (int y = 1; y < maze.h - 1; y++)
+            for (int x = 1; x < maze.w - 1; x++) {
+                int v = dk[y * maze.w + x];
+                if (v < 1 || v > 3) continue;
+                float tx = x + 0.5f, ty = y + 0.5f;
+                float dx = tx - kneelX, dy = ty - kneelY, d = (float) Math.hypot(dx, dy);
+                if (d < 0.85f || !maze.lineOfSight(kneelX, kneelY, tx, ty)) continue;
+                float behind = -(dx * bdx + dy * bdy) / d;
+                float inView = (dx * vx0 + dy * vy0) / d;
+                float score = behind * 2f - Math.abs(d - 2.2f) - Math.max(0f, inView - 0.5f) * 3f;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bx = tx;
+                    by = ty;
+                }
+            }
+        if (bx < 0f) {
+            // nowhere in sight: the nearest open way out of here
+            bx = kneelX - bdx;
+            by = kneelY - bdy;
+            float bs = -9f;
+            for (int[] o : Level.DIRS) {
+                if (maze.solid(kx + o[0], ky + o[1])) continue;
+                float sc = -(o[0] * bdx + o[1] * bdy);
+                if (sc > bs) {
+                    bs = sc;
+                    bx = kx + o[0] + 0.5f;
+                    by = ky + o[1] + 0.5f;
+                }
+            }
+        }
+        cx = bx;
+        cy = by;
+        cyaw = (float) Math.atan2(kneelY - cy, kneelX - cx);
+        animState = CreaturePose.STARE;
+        cAnim = 0f;
+    }
+
+    /** A step closer, while you aren't looking. */
+    private void creep() {
+        float dx = kneelX - cx, dy = kneelY - cy, d = (float) Math.hypot(dx, dy);
+        float step = Math.min(0.4f, d - 1.25f);
+        if (step > 0f) {
+            cx += dx / d * step;
+            cy += dy / d * step;
+        }
+        cyaw = (float) Math.atan2(kneelY - cy, kneelX - cx);
+        snd.playAt(Sound.C_STEP, 0.8f, cx, cy, 0f);
+    }
+
+    private void advanceBox(float dt) {
+        fBoxGame += dt;
+        // the audio's own clock wins if it runs ahead (the decision has to come before the note)
+        finaleBoxT = Math.max(fBoxGame, snd.boxT);
+    }
+
+    /** The box is playing and she is behind you, counting. Turn round and look at her before it runs down. */
+    private void seek(float dt) {
+        advanceBox(dt);
+        float bt = finaleBoxT;
+        cAnim += dt;
+        animState = CreaturePose.STARE;
+        if (fCue == 0 && bt > 2.5f) {
+            fCue = 1;
+            snd.playAt(Sound.BREATH, 0.7f, cx, cy, 0f);
+        }
+        if (fCue == 1 && bt > 4.5f) {
+            fCue = 2;
+            creep();
+        }
+        if (fCue == 2 && bt > 5.5f) {
+            fCue = 3;
+            snd.playAt(Sound.WHISPER, 0.5f, px + (cx - px) * 0.25f, py + (cy - py) * 0.25f, 0f);
+        }
+        if (fCue == 3 && bt > 7f) {
+            fCue = 4;
+            creep();
+        }
+        fear = 0.35f + 0.5f * Math.min(1f, bt / 9f);
+        float dx = cx - px, dy = cy - py, d = (float) Math.hypot(dx, dy);
+        float ang = Math.abs(wrap((float) Math.atan2(dy, dx) - pa));
+        if (ang < 0.4f && pitch > -0.55f && d < 4f && maze.lineOfSight(px, py, cx, cy)) {
+            // found you
+            finalePhase = F_FOUND;
+            finaleT = 0f;
+            fFoundBox = bt;
+            snd.boxResolve = true;
+            hap.buzz(60, 70);
+            return;
+        }
+        if (bt >= Sound.fullBoxEnd() - 0.3f) {
+            finalePhase = F_LOST;
+            finaleT = 0f;
+            fCue = 10;
+            snd.boxResolve = false;
+        }
+    }
+
+    /** She sits down where she is. The box plays its last note. Then the light goes out. */
+    private void foundHer(float dt) {
+        advanceBox(dt);
+        float t = finaleT;
+        cAnim += dt;
+        if (t > 1.2f) {
+            animState = CreaturePose.REST;
+            fLookAt = false;
+        }
+        fEyeGlow += ((t > 1.2f ? 0.2f : 0.55f) - fEyeGlow) * Math.min(1f, dt * 1.5f);
+        if (t < 4.5f) {
+            // watch her sit down
+            float want = (float) Math.atan2(cy - py, cx - px);
+            pa += wrap(want - pa) * Math.min(1f, dt * 1.2f);
+            pitch += (-0.12f - pitch) * Math.min(1f, dt);
+        }
+        fear += (0.04f - fear) * Math.min(1f, dt * 0.5f);
+        float endAt = Math.max(11.5f, 13.6f - fFoundBox);
+        if (t > endAt) {
+            float f = (t - endAt) / 2.5f;
+            flashDim = Math.max(0f, 1f - f);
+            fade = Math.max(fade, smooth(0.3f, 1f, f));
+            if (f >= 1.3f) startEnding(Story.ENDING_FOUND);
+        }
+    }
+
+    /** It runs down one note short. She sings the last note, and then her hands are very gentle. */
+    private void lostHer(float dt) {
+        advanceBox(dt);
+        float t = finaleT;
+        cAnim += dt;
+        fear += (0.95f - fear) * Math.min(1f, dt * 0.8f);
+        if (fCue == 10 && t > 1.9f) {
+            fCue = 11;
+            snd.playAt(Sound.HUM, 0.9f, cx, cy, 0f);
+        }
+        if (t > 2.6f) {
+            // the view turns to her, slowly, and then it is held there
+            float want = (float) Math.atan2(cy - py, cx - px);
+            float a = Math.min(1f, dt * (t < 4f ? 2.2f : 5f));
+            pa += wrap(want - pa) * a;
+            pitch += (0.02f - pitch) * a;
+        }
+        if (t > 4f) {
+            if (!gentleLunge) catches++;
+            gentleLunge = true;
+            float l = Math.min(1f, (t - 4f) / 2.6f);
+            lunge = 0.86f * l * l * (3 - 2 * l);
+            fLookAt = false;
+        }
+        if (fCue == 11 && t > 5.2f) {
+            fCue = 12;
+            snd.play(Sound.BREATH, 0.45f, 0f);
+        }
+        if (t > 5.6f) flick = rnd.nextFloat() < 0.3f ? 0.2f : 1f;
+        if (t > 6.9f) {
+            fade = 1f;
+            if (fCue == 12) {
+                fCue = 13;
+                snd.clearVoices();
+            }
+        }
+        if (t > 8.2f) startEnding(Story.ENDING_LOST);
+    }
+
+    // ---------------------------------------------------------------- the endings
+
+    private void startEnding(int e) {
+        ending = e;
+        endingsFound |= e;
+        lastEnding = e;
+        state = ENDING;
+        stateT = 0f;
+        fade = 1f;
+        lunge = 0f;
+        gentleLunge = false;
+        fShowC = false;
+        flashDim = 1f;
+        snd.boxResolve = false;
+        startPage(Story.ENDINGS[e].length + 2, 1.6f);
+    }
+
+    /** The ending's lines, then its name, then what it cost. */
+    private void updateEnding(float dt, Input in) {
+        fade = 1f;
+        snd.listener(px, py, pa);
+        snd.droneVol = 0.3f;
+        snd.windVol = 0.2f;
+        snd.tension = 0f;
+        snd.heartVol = 0f;
+        snd.staticVol = 0f;
+        snd.breathVol = 0f;
+        snd.humVol = 0f;
+        int n = Story.ENDINGS[ending].length, shown = pageLines;
+        boolean done = updatePage(dt, 3.6f, in.tapCount > 0 && stateT > 1f);
+        if (pageLines != shown) {
+            if (pageLines == n) pageNext = 3.4f;          // the last line, then the title
+            else if (pageLines == n + 1) pageNext = 1.6f; // the title, then the count
+            if (shown < n && pageLines >= n) endingCue();
+        }
+        if (done) quitToTitle();
+    }
+
+    private void endingCue() {
+        if (ending == Story.ENDING_FOUND) {
+            // all the way to the end
+            snd.boxResolve = true;
+            snd.play(Sound.BOX_FULL, 0.45f, 0f);
+        } else {
+            // far above you
+            snd.playAt(Sound.MUSICBOX, 0.9f, px + (float) Math.cos(pa) * 7f, py + (float) Math.sin(pa) * 7f, 1f);
+            snd.play(Sound.STINGER, 0.5f);
+        }
     }
 
     // ================================================================ render state
@@ -1478,23 +2103,24 @@ public final class Game {
         float shy = (float) (Math.sin(time * 41.0) * 0.6 + Math.sin(time * 17.0) * 0.4) * sh;
         r.camX = px * T;
         r.camZ = py * T;
-        r.camY = 1.62f + bob + (exhausted && state == PLAY ? -0.05f : 0f);
+        r.camY = (state == FINALE ? eyeY : 1.62f) + bob + (exhausted && state == PLAY ? -0.05f : 0f);
         r.yaw = pa + shx * 0.05f;
         r.pitch = pitch + shy * 0.04f + (float) Math.cos(bobPhase * 2f) * 0.004f * bobAmt;
         r.roll = state == TITLE ? r.roll : sway * 0.007f + shx * 0.03f;
-        float fovTarget = state == CAUGHT ? 50f : (vx * vx + vy * vy > 2.6f ? 62f : 58f);
+        float fovTarget = state == CAUGHT || gentleLunge ? 50f : (vx * vx + vy * vy > 2.6f ? 62f : 58f);
         r.fovY += (fovTarget - r.fovY) * 0.15f;
 
         // flashlight
         float bcurve = 0.35f + 0.65f * smooth(0f, 0.35f, battery);
-        r.flashOn = light && battery > 0f || state == CAUGHT || state == TITLE;
+        r.flashOn = light && battery > 0f || state == CAUGHT || state == TITLE || state == FINALE;
         r.flashPower = (state == TITLE ? 1f : state == CAUGHT ? 0.7f : bcurve) * flick * flashDim;
         float sway2 = (float) Math.sin(bobPhase * 0.5f) * 0.012f * bobAmt;
         r.beamYaw = beamYaw + sway2;
         r.beamPitch = beamPitch - Math.abs((float) Math.sin(bobPhase)) * 0.012f * bobAmt;
 
         // the creature
-        boolean showC = state == TITLE || state == CAUGHT || (state == PLAY || state == PAUSED) && cs != C_DORMANT;
+        boolean showC = state == TITLE || state == CAUGHT || (state == PLAY || state == PAUSED) && cs != C_DORMANT
+                || state == FINALE && fShowC;
         r.creatureVisible = showC;
         r.creatureX = cx * T;
         r.creatureZ = cy * T;
@@ -1502,10 +2128,14 @@ public final class Game {
         r.animState = animState;
         r.animTime = cAnim;
         // the scream at the start of a hunt throws the jaw open
-        r.animSpeed = state == PLAY && cs == C_HUNT && csTime < SHRIEK_TIME ? 4f : 1f;
-        r.eyeGlow = state == TITLE ? 0.5f : cs == C_HUNT ? 1f : cs == C_STARE ? 0.7f : 0.15f;
-        r.creatureLookAt = state == TITLE || cs == C_STARE || cs == C_HUNT && cSees || cs == C_SEARCH;
-        r.lunge = state == CAUGHT ? Math.max(0.001f, lunge) : 0f;
+        // (and slowed right down, it becomes something else)
+        r.animSpeed = gentleLunge ? 0.3f : state == PLAY && cs == C_HUNT && csTime < SHRIEK_TIME ? 4f : 1f;
+        boolean resting = animState == CreaturePose.REST;
+        r.eyeGlow = state == FINALE ? fEyeGlow : state == TITLE ? (resting ? 0.2f : 0.5f)
+                : cs == C_HUNT ? 1f : cs == C_STARE ? 0.7f : 0.15f;
+        r.creatureLookAt = !resting && (state == FINALE ? fLookAt
+                : state == TITLE || cs == C_STARE || cs == C_HUNT && cSees || cs == C_SEARCH);
+        r.lunge = state == CAUGHT || state == FINALE && gentleLunge ? Math.max(0.001f, lunge) : 0f;
 
         // the apparition
         r.phantomVisible = scare == S_PHANTOM && flick > 0.05f && (state == PLAY || state == PAUSED);
@@ -1525,6 +2155,8 @@ public final class Game {
                 n++;
             }
         r.itemCount = n;
+        r.boxYaw = boxYaw;
+        r.boxSpin = boxSpin;
 
         r.doorOpen = doorOpen;
         r.exitUnlocked = exitOpen;

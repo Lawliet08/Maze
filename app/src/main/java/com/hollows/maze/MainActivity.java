@@ -36,7 +36,12 @@ public final class MainActivity extends Activity implements Game.Haptics, HudVie
 
         sound = new Sound();
         game = new Game(sound, this);
-        game.best = savedBest = Math.max(1, prefs.getInt("best", 1));
+        // (saves from before the story could be deeper than its last chapter)
+        game.best = savedBest = Math.max(1, Math.min(Story.CHAPTERS, prefs.getInt("best", 1)));
+        game.endingsFound = prefs.getInt("endings", 0) & 3;
+        game.lastEnding = Math.max(0, Math.min(2, prefs.getInt("lastEnding", 0)));
+        game.catches = Math.max(0, prefs.getInt("catches", 0));
+        game.storyTime = Math.max(0f, prefs.getFloat("storyTime", 0f));
         game.quality = Math.max(0, Math.min(2, prefs.getInt("quality", 1)));
         game.brightness = Math.max(0.6f, Math.min(1.6f, prefs.getFloat("brightness", 1f)));
         input = new Game.Input();
@@ -71,6 +76,10 @@ public final class MainActivity extends Activity implements Game.Haptics, HudVie
                 .putInt("best", savedBest)
                 .putInt("quality", game.quality)
                 .putFloat("brightness", game.brightness)
+                .putInt("endings", game.endingsFound)
+                .putInt("lastEnding", game.lastEnding)
+                .putInt("catches", game.catches)
+                .putFloat("storyTime", game.storyTime)
                 .apply();
     }
 
@@ -126,9 +135,12 @@ public final class MainActivity extends Activity implements Game.Haptics, HudVie
                 break;
             case Game.DEAD:
             case Game.ESCAPED:
+            case Game.CARD:
+            case Game.ENDING:
                 input.command(Game.CMD_QUIT);
                 break;
             case Game.CAUGHT:
+            case Game.FINALE:
                 break;
             default:
                 super.onBackPressed();

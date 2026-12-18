@@ -22,14 +22,35 @@ public final class Sound implements Runnable {
     public static final int STEP = 0, C_STEP = 1, C_RUN = 2, KEY = 3, BATTERY = 4, SCREAM = 5, SLAM = 6,
             UNLOCK = 7, WHISPER = 8, CLICK = 9, KNOCK = 10, MUSICBOX = 11, GROWL = 12, CLICKS = 13,
             STINGER = 14, BREATH = 15, DRIP = 16, CREAK = 17, SPARK = 18, HOWL = 19, DOOR = 20, LOCKED = 21,
-            THUMP = 22, SHRIEK = 23, CRACK = 24;
+            THUMP = 22, SHRIEK = 23, CRACK = 24, WIND = 25, BOX_FULL = 26, HUM = 27;
     private static final float[] DUR = {0.16f, 0.32f, 0.28f, 0.7f, 0.5f, 1.9f, 2.4f, 1.4f, 1.9f, 0.06f,
-            1.3f, 11f, 1.6f, 1.5f, 3.2f, 1.7f, 0.9f, 1.4f, 0.9f, 3.2f, 3.2f, 1.1f, 0.9f, 1.3f, 0.6f};
+            1.3f, 12.2f, 1.6f, 1.5f, 3.2f, 1.7f, 0.9f, 1.4f, 0.9f, 3.2f, 3.2f, 1.1f, 0.9f, 1.3f, 0.6f,
+            1.4f, 16f, 2.8f};
+
+    /**
+     * The music box runs down on the leading tone, one note short of the end of its tune. The
+     * full wind-up ({@link #BOX_FULL}) plays the last note too, but only if this is set by the
+     * time the note is due.
+     */
+    public volatile boolean boxResolve;
+    /** The tune's last note, and the note before it (the box always stops there). */
+    private static final int LAST_NOTE = 22, SHORT_NOTE = 21;
+    private static final float BOX_RATE = 2.6f, FULL_RATE = 3.0f, BOX_SLOW = 1f / 22f, RITARDANDO = 1.1f;
+
+    /** When the full wind-up's last note is due (or would be): seconds after it starts. */
+    public static float fullBoxEnd() {
+        return noteTime(FULL_RATE, SHORT_NOTE) + RITARDANDO;
+    }
+
+    /** When note n starts in a box that starts at rate r0 notes a second and slows steadily. */
+    private static float noteTime(float r0, int n) {
+        return (1f - (float) Math.sqrt(Math.max(0f, 1f - 2f * BOX_SLOW * n / r0))) / BOX_SLOW;
+    }
 
     private static final class Voice {
         int type;
         float t, dur, vol;
-        boolean positional;
+        boolean positional, beacon;
         float x, y, pan, muffle;
         // per-voice synth state
         float ph, ph2, ph3, a, b, c, d, e, f, g;
@@ -46,6 +67,14 @@ public final class Sound implements Runnable {
     public volatile float staticVol = 0f, staticX, staticY;
     public volatile float windVol = 0.5f;
     public volatile float humVol = 0f, humX, humY;
+    /**
+     * Where the beacon voices are heard from, how muffled, and a gain on top of the usual fall-off
+     * with distance. The game moves it so the music box is heard along the way to it, round the
+     * corners, not straight through the walls.
+     */
+    public volatile float beaconX, beaconY, beaconMuffle, beaconGain = 1f;
+    /** How far into the full wind-up the box is (seconds), or -1 while none is playing. */
+    public volatile float boxT = -1f;
     private volatile float lx, ly, lyaw;
     private volatile boolean clearRequested;
 
@@ -83,6 +112,18 @@ public final class Sound implements Runnable {
         v.x = x;
         v.y = y;
         v.muffle = Math.max(0f, Math.min(1f, muffle));
+        pending.add(v);
+    }
+
+    /** A sound that is heard from wherever the beacon is, for as long as it plays. */
+    public void playBeacon(int type, float vol) {
+        if (pendingFull()) return;
+        Voice v = make(type, vol);
+        v.positional = true;
+        v.beacon = true;
+        v.x = beaconX;
+        v.y = beaconY;
+        v.muffle = Math.max(0f, Math.min(1f, beaconMuffle));
         pending.add(v);
     }
 
@@ -335,9 +376,17 @@ public final class Sound implements Runnable {
             float Lx = lx, Ly = ly, yaw = lyaw;
             float fx = (float) Math.cos(yaw), fy = (float) Math.sin(yaw);
             float rx = -fy, ry = fx;
+            float bt = -1f;
             for (int k = 0; k < voices.size(); k++) {
                 Voice v = voices.get(k);
                 float pan, gain = 1f, behind = 0f, send = 0.22f;
+                if (v.type == BOX_FULL) bt = Math.max(bt, v.t);
+                if (v.beacon) {
+                    v.x = beaconX;
+                    v.y = beaconY;
+                    v.muffle = Math.max(0f, Math.min(1f, beaconMuffle));
+                    gain = Math.max(0f, Math.min(4f, beaconGain));
+                }
                 if (v.positional) {
                     float dx = v.x - Lx, dy = v.y - Ly;
                     float d = (float) Math.sqrt(dx * dx + dy * dy);
@@ -346,7 +395,7 @@ public final class Sound implements Runnable {
                         behind = Math.max(0f, -(dx * fx + dy * fy) / d);
                     } else pan = 0f;
                     pan *= Math.min(0.85f, d * 1.5f); // a little of everything reaches both ears
-                    gain = 1f / (float) Math.sqrt(1f + 0.28f * d * d);
+                    gain *= 1f / (float) Math.sqrt(1f + 0.28f * d * d);
                     gain *= 1f - 0.45f * v.muffle;
                     send = 0.2f + Math.min(0.55f, d * 0.05f) + v.muffle * 0.35f;
                 } else pan = Math.max(-0.9f, Math.min(0.9f, v.pan));
@@ -358,6 +407,7 @@ public final class Sound implements Runnable {
                 v.send = send;
                 v.lpc = Math.max(0.04f, 1f - 0.85f * v.muffle - 0.35f * behind);
             }
+            boxT = bt;
 
             float tDrone = droneVol, tTen = tension, tHeart = heartVol, tBreath = breathVol, tStatic = staticVol,
                     tWind = windVol, tHum = humVol, tMaster = master;
@@ -682,10 +732,24 @@ public final class Sound implements Runnable {
                 s *= 0.9f;
                 break;
             }
-            case MUSICBOX: { // a wind-up box running down
-                float rate = 2.6f * (1f - t / v.dur * 0.55f);       // notes per second, slowing
-                v.a += rate * dt;                                    // note position
+            case MUSICBOX:   // a wind-up box running down, and stopping one note short
+            case BOX_FULL: { // wound all the way: it gets to the last note, if it is let
+                boolean full = v.type == BOX_FULL;
+                float rate = (full ? FULL_RATE : BOX_RATE) * (1f - t * BOX_SLOW); // notes per second, slowing
+                // the last note comes late, after a held breath
+                if (v.a >= SHORT_NOTE + 1 - 1e-4f) rate = 0f;
+                v.a = Math.min(v.a + rate * dt, SHORT_NOTE + 0.999f);
+                if (full && v.a >= SHORT_NOTE && v.e == 0f) {
+                    v.e = 1f;
+                    v.f = t + RITARDANDO;                            // when the last note is due
+                }
                 int ni = (int) v.a;
+                if (full && v.e == 1f && t >= v.f) {
+                    v.e = 2f;
+                    if (boxResolve) v.g = 1f;
+                    else v.dur = Math.min(v.dur, t + 1.2f);          // nothing: it has run down
+                }
+                if (v.g == 1f) ni = LAST_NOTE;
                 if (ni != (int) v.b) {                               // new note
                     v.b = ni;
                     v.c = 0;                                         // time in note
@@ -697,9 +761,44 @@ public final class Sound implements Runnable {
                     float u = v.c, f = v.d * (1f + 0.004f * sn(5.1f * t)); // a warped drum
                     float tine = sn(f * u) + 0.4f * sn(f * 2.76f * u) * (float) Math.exp(-u * 6f)
                             + 0.2f * sn(f * 5.4f * u) * (float) Math.exp(-u * 12f);
-                    s = tine * (float) Math.exp(-u * 3.2f) * Math.min(1f, u * 3000f) * 0.32f;
+                    // the very last note is allowed to ring out
+                    float decay = ni == LAST_NOTE ? 0.75f : 3.2f;
+                    s = tine * (float) Math.exp(-u * decay) * Math.min(1f, u * 3000f) * 0.32f;
                 }
-                s *= Math.min(1f, (v.dur - t) * 0.8f);
+                s *= Math.min(1f, (v.dur - t) * 2.5f);
+                break;
+            }
+            case WIND: { // a key turned in a music box: the ratchet, and the spring tightening
+                float acc = 0, tt = 0.05f, gap = 0.1f;
+                for (int i = 0; i < 11 && tt < v.dur; i++) {
+                    float w = t - tt;
+                    if (w >= 0f && w < 0.03f)
+                        acc += (vnoise(v) * 0.7f + sn((3100f + i * 60f) * w) * 0.9f) * (float) Math.exp(-w * 380f);
+                    tt += gap;
+                    gap *= 1.04f;
+                }
+                v.c += (vnoise(v) - v.c) * 0.08f;
+                float spring = v.c * 0.25f * sn(t * 0.7f) * Math.min(1f, (v.dur - t) * 3f);
+                s = acc * 0.55f + spring;
+                break;
+            }
+            case HUM: { // the last note, sung by something that used to be a little girl
+                float env = Math.min(1f, t * 6f) * Math.min(1f, (v.dur - t) * 1.6f);
+                float crack = Math.max(0f, Math.min(1f, (t - 1.7f) / 0.6f));    // and at the end the voice breaks
+                // in tune with the box, whose spring has sagged by the time it stops
+                float f = 424f * (1f + 0.004f * sn(5.6f * t) + 0.002f * vnoise(v))
+                        * (1f - 0.025f * (float) Math.exp(-t * 9f))              // scooping up into the note
+                        * (1f - 0.06f * crack);
+                v.ph += f * dt;
+                float p = v.ph;
+                float hum = sn(p) + 0.45f * sn(2f * p) + 0.2f * sn(3f * p) + 0.08f * sn(4f * p);
+                v.c += (hum - v.c) * 0.25f;                                     // through closed lips
+                // another voice under it, two octaves down, rattling in a throat
+                v.ph2 += f * 0.25f * (1f + 0.01f * vnoise(v)) * dt;
+                float pulse = (v.ph2 - (float) Math.floor(v.ph2)) < 0.18f ? 1f : -0.2f;
+                v.d += (pulse - v.d) * 0.06f;
+                v.e += (vnoise(v) - v.e) * 0.06f;                                // breath
+                s = (v.c * 0.55f + v.d * (0.3f + 0.5f * crack) + v.e * (0.1f + 0.3f * crack)) * env * 0.6f;
                 break;
             }
             case GROWL: { // a wet rattle low in a throat

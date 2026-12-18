@@ -8,13 +8,15 @@ package com.hollows.maze.gfx;
  * Whatever it stands on is kept on the floor: its feet, and on all fours the claws of its hands.
  */
 public final class CreaturePose {
-    public static final int IDLE = 0, WALK = 1, RUN = 2, LUNGE = 3, STARE = 4;
+    public static final int IDLE = 0, WALK = 1, RUN = 2, LUNGE = 3, STARE = 4, REST = 5;
 
     static final int PELVIS = 0, SPINE1 = 1, SPINE2 = 2, CHEST = 3, NECK = 4, HEAD = 5, JAW = 6,
             CLAV_L = 7, UPPER_L = 8, FORE_L = 9, HAND_L = 10, FING_L = 11,
             CLAV_R = 12, UPPER_R = 13, FORE_R = 14, HAND_R = 15, FING_R = 16,
             THIGH_L = 17, SHIN_L = 18, FOOT_L = 19, THIGH_R = 20, SHIN_R = 21, FOOT_R = 22;
 
+    /** How far below the pelvis joint it sits on (m). */
+    private static final float SEAT = 0.1f;
     /** The claw tip of the left middle finger in the bind pose (CreatureGen prints it); the right mirrors it. */
     private static final float TIP_X = 0.2505f, TIP_Y = 0.6439f, TIP_Z = 0.0216f;
 
@@ -115,13 +117,19 @@ public final class CreaturePose {
         for (int i = 0; i < tgt.length; i++) tgt[i] = 0;
         snapScale = 1f;
         boolean scream = state == STARE && speed > 1.5f;
+        // the lunge played slowly is a different thing altogether
+        boolean gentle = state == LUNGE && speed < 0.5f;
 
         // ---------------------------------------------------------------- body
         switch (state) {
             case WALK: walk(anim * speed); break;
             case RUN: run(anim * speed); break;
-            case LUNGE: lunge(time, lunge); break;
+            case LUNGE:
+                if (gentle) reachGently(lunge);
+                else lunge(time, lunge);
+                break;
             case STARE: stare(time, anim, scream); break;
+            case REST: rest(time); break;
             default: idle(time); break;
         }
 
@@ -141,14 +149,15 @@ public final class CreaturePose {
         addT(FING_R, 0, 0, fr);
 
         // ---------------------------------------------------------------- blend towards the target
-        float k = state == LUNGE ? 1f : Math.min(1f, dt * 9f);
+        // (it sinks down to sit slowly, all its joints folding at once)
+        float k = state == LUNGE ? 1f : Math.min(1f, dt * (state == REST ? 1.4f : 9f));
         for (int i = 0; i < cur.length; i++) cur[i] += (tgt[i] - cur[i]) * k;
         // the head, the jaw and the fingers hold their pose between stop-motion frames
         if (tq != heldTime) {
             heldTime = tq;
             System.arraycopy(cur, 0, held, 0, cur.length);
         }
-        System.arraycopy(state == LUNGE ? held : cur, 0, disp, 0, cur.length);
+        System.arraycopy(state == LUNGE && !gentle ? held : cur, 0, disp, 0, cur.length);
         for (int b : STOP_BONES)
             for (int c = 0; c < 3; c++) disp[b * 3 + c] = held[b * 3 + c];
         disp[drop] = held[drop];
@@ -156,7 +165,7 @@ public final class CreaturePose {
         // ---------------------------------------------------------------- spasms
         // a new jerk every fifteenth of a second while one lasts: the head wrenched about, the
         // shoulders hitched, the claws clenching
-        float sp = scream ? 0.8f : state == LUNGE ? 0f : spasm(time) * (state == RUN ? 0.6f : 1f);
+        float sp = scream ? 0.8f : state == LUNGE ? 0f : spasm(time) * (state == RUN ? 0.6f : state == REST ? 0.15f : 1f);
         if (sp > 0f) {
             float f = (float) Math.floor(time * 15f) * 1.618f;
             jerk(HEAD, (hash(f + 0.13f) - 0.5f) * 0.7f * sp, (hash(f + 0.27f) - 0.5f) * 1.1f * sp, (hash(f + 0.41f) - 0.5f) * 1.2f * sp);
@@ -257,6 +266,42 @@ public final class CreaturePose {
         set(FING_L, 0, 0, scream ? 0.3f : 0.2f);
         set(FING_R, 0, 0, scream ? -0.3f : -0.25f);
     }
+
+    /**
+     * Sitting on the floor with its knees drawn up and its arms wrapped round them, the way a
+     * small child sits, its cheek on its knees. It rocks, very slightly.
+     */
+    private void rest(float t) {
+        float rock = sin(t * 2.1f) * 0.035f;
+        set(PELVIS, RS[0] + rock, 0, 0);
+        set(SPINE1, RS[1], 0, 0.02f);
+        set(SPINE2, RS[2], 0.03f, -0.03f);
+        set(CHEST, RS[3], 0, 0);
+        set(NECK, RS[4], 0, 0);
+        set(HEAD, RS[5], 0.1f, RS[6]);
+        set(JAW, 0.08f, 0, 0);
+        for (int s = 0; s < 2; s++) {
+            float side = s == 0 ? 1f : -1f;
+            int th = s == 0 ? THIGH_L : THIGH_R;
+            set(th, RS[7], 0, side * RS[8]);
+            set(th + 1, RS[9], 0, 0);
+            set(th + 2, RS[10], 0, 0);
+            int up = s == 0 ? UPPER_L : UPPER_R;
+            set(s == 0 ? CLAV_L : CLAV_R, 0.12f, 0, side * 0.04f);
+            set(up, RS[11], side * RS[12], side * RS[13]);
+            set(up + 1, RS[14], side * RS[15], 0);
+            set(up + 2, RS[16], 0, side * RS[17]);
+            set(up + 3, 0, 0, -side * RS[18]);
+        }
+    }
+
+    /** The sitting pose (tuned by eye in renders). */
+    static final float[] RS = {
+            -0.25f, 0.4f, 0.45f, 0.3f, 0.15f, -0.45f, 0.5f,   // pelvis, spine1, spine2, chest, neck, head pitch, head roll
+            -2.05f, 0.1f, 1.95f, 0.35f,                       // thigh, its spread, shin, foot
+            -1.25f, -0.3f, 0.06f, -1.35f, -0.65f,             // upper arm, its turn, its spread, forearm, its turn
+            0.3f, 0.2f, 0.55f,                                // wrist bend, wrist turn, finger curl
+    };
 
     private void walk(float a) {
         float ph = a * 2f * (float) Math.PI * 0.85f;
@@ -359,6 +404,27 @@ public final class CreaturePose {
     }
 
     /**
+     * No scream: it leans in with its head on one side, the way a child looks at something it
+     * has found, and its hands come up either side of your face.
+     */
+    private void reachGently(float p) {
+        snapScale = 0.25f;
+        set(SPINE1, 0.22f * p, 0, 0);
+        set(SPINE2, 0.18f * p, 0, 0);
+        set(CHEST, -0.05f + 0.12f * p, 0, 0);
+        set(NECK, -0.2f * p, 0, 0.12f * p);
+        set(HEAD, 0.08f * p, 0, 0.45f * p);
+        set(JAW, 0.1f, 0, 0);
+        reach(Math.min(1f, p * 1.25f));
+        for (int s = 0; s < 2; s++) {
+            int th = s == 0 ? THIGH_L : THIGH_R;
+            set(th, -0.5f, 0, s == 0 ? 0.1f : -0.1f);
+            set(th + 1, 0.75f, 0, 0);
+            set(th + 2, -0.25f, 0, 0);
+        }
+    }
+
+    /**
      * Elbows thrown out wide, forearms folded up so the hands close in on either side of the face
      * with the claws turned at you (angles from a search for where the hands should land).
      */
@@ -405,6 +471,8 @@ public final class CreaturePose {
         float lowest = Math.min(world[FOOT_L * 16 + 13], world[FOOT_R * 16 + 13]) - ankleRest;
         lowest = Math.min(lowest, tipY(FING_L, 1f) - 0.006f);
         lowest = Math.min(lowest, tipY(FING_R, -1f) - 0.006f);
+        // and sitting, its seat
+        lowest = Math.min(lowest, world[PELVIS * 16 + 13] - SEAT);
         // on all fours its body reaches far out ahead of its feet: pull it back so that its head
         // stays near where it is
         float dz = -Math.max(0f, world[NECK * 16 + 14] - 0.4f);
