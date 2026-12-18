@@ -22,9 +22,9 @@ public final class Sound implements Runnable {
     public static final int STEP = 0, C_STEP = 1, C_RUN = 2, KEY = 3, BATTERY = 4, SCREAM = 5, SLAM = 6,
             UNLOCK = 7, WHISPER = 8, CLICK = 9, KNOCK = 10, MUSICBOX = 11, GROWL = 12, CLICKS = 13,
             STINGER = 14, BREATH = 15, DRIP = 16, CREAK = 17, SPARK = 18, HOWL = 19, DOOR = 20, LOCKED = 21,
-            THUMP = 22, SHRIEK = 23;
+            THUMP = 22, SHRIEK = 23, CRACK = 24;
     private static final float[] DUR = {0.16f, 0.32f, 0.28f, 0.7f, 0.5f, 1.9f, 2.4f, 1.4f, 1.9f, 0.06f,
-            1.3f, 11f, 1.6f, 1.5f, 3.2f, 1.7f, 0.9f, 1.4f, 0.9f, 3.2f, 3.2f, 1.1f, 0.9f, 1.3f};
+            1.3f, 11f, 1.6f, 1.5f, 3.2f, 1.7f, 0.9f, 1.4f, 0.9f, 3.2f, 3.2f, 1.1f, 0.9f, 1.3f, 0.6f};
 
     private static final class Voice {
         int type;
@@ -182,6 +182,10 @@ public final class Sound implements Runnable {
         rng ^= rng >>> 17;
         rng ^= rng << 5;
         return rng * (1f / 2147483648f);
+    }
+
+    private static float frac(float x) {
+        return x - (float) Math.floor(x);
     }
 
     private static float vnoise(Voice v) {
@@ -827,6 +831,29 @@ public final class Sound implements Runnable {
                 v.ph += (40f + 30f * (float) Math.exp(-t * 15f)) * dt;
                 v.c += (vnoise(v) - v.c) * 0.15f;
                 s = (sn(v.ph) * 1.3f + v.c * 1.8f * (float) Math.exp(-t * 18f)) * (float) Math.exp(-t * 6f);
+                break;
+            }
+            case CRACK: { // its joints give: a run of dry pops, bone on bone, and a crunch through them
+                if (v.g == 0f) {
+                    v.g = 1f;
+                    v.a = 3f + (float) Math.floor(Math.abs(vnoise(v)) * 3.99f);
+                    v.b = Math.abs(vnoise(v));
+                }
+                float acc = 0, tt = 0;
+                for (int i = 0; i < (int) v.a; i++) {
+                    float w = t - tt;
+                    if (w >= 0f && w < 0.05f) {
+                        float big = i == 0 ? 1f : 0.5f + 0.5f * frac(i * 0.754877f + v.b * 3.1f);
+                        float f = 1600f + 1600f * frac(i * 0.618034f + v.b);
+                        acc += big * (vnoise(v) * (float) Math.exp(-w * 900f) * 1.2f
+                                + sn(f * w) * (float) Math.exp(-w * 260f) * 0.7f
+                                + sn(160f * w) * (float) Math.exp(-w * 70f) * (i == 0 ? 0.9f : 0.3f));
+                    }
+                    tt += 0.035f + 0.07f * frac(i * 0.381966f + v.b * 7.7f);
+                }
+                float grit = vnoise(v) > 0.92f ? vnoise(v) : 0f;
+                v.c += (grit - v.c) * 0.3f;
+                s = acc * 0.7f + v.c * 1.3f * (float) Math.exp(-t * 10f);
                 break;
             }
             case SHRIEK: { // it has seen you

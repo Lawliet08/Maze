@@ -127,6 +127,7 @@ public final class Game {
     // ---------------------------------------------------------------- creature
     private float cx, cy, cyaw;
     private int cs;
+    private boolean cJerk;
     private float cTimer, cAnim, cStepAcc, vocalT, lostT, csTime, sinceSeen, lastStareEnd = -99f, calmT;
     private int tgtX, tgtY;
     private int[] distPlayer, distTarget;
@@ -905,6 +906,11 @@ public final class Game {
                 snd.playAt(rnd.nextFloat() < 0.7f ? Sound.CLICKS : Sound.BREATH, 0.7f, cx, cy, los ? 0f : 0.75f);
             } else vocalT = 3f;
         }
+        // its joints crack each time it jerks (the same clock that drives the jerks in its pose)
+        boolean jerking = CreaturePose.spasm(time) > 0f;
+        if (jerking && !cJerk && pd >= 0 && pd < 12)
+            snd.playAt(Sound.CRACK, 0.9f, cx, cy, los ? 0f : 0.65f);
+        cJerk = jerking;
 
         // ---- the catch
         if (d < (cs == C_HUNT ? 0.45f : 0.34f)) caught();

@@ -249,7 +249,7 @@ public class CreatureGen {
         for (int s = -1; s <= 1; s += 2) {
             ell(v(0.068 * s, 1.715, 0.058), 0.075, 0.055, 0.045, CHEST, 0.04).region = 1;  // flat pectorals
             ell(v(0.088 * s, 1.768, 0.03), 0.082, 0.042, 0.05, CHEST, 0.045);              // upper chest under the collarbone
-            ellR(v(0.094 * s, 1.675, -0.096), 0.062, 0.084, 0.02, -0.25 * s, 0.15, side(CLAV, s), 0.022); // shoulder blades
+            ellR(v(0.094 * s, 1.675, -0.096), 0.062, 0.084, 0.02, -0.25 * s, 0.15, CHEST, 0.022);         // shoulder blades
             cone(v(0.0, 1.84, -0.03), v(0.185 * s, 1.795, -0.02), 0.048, 0.04, side(CLAV, s), 0.05);       // trapezius
             cone(v(0.012 * s, 1.93, -0.026), v(0.16 * s, 1.815, -0.012), 0.026, 0.03, side(CLAV, s), 0.05); // trapezius up the neck
             cone(v(0.026 * s, 1.788, 0.066), v(0.175 * s, 1.815, 0.026), 0.0085, 0.009, side(CLAV, s), 0.022); // collarbones
@@ -325,39 +325,42 @@ public class CreatureGen {
             cone(v(0.303 * s, 1.4, -0.03), v(0.374 * s, 0.965, 0.0), 0.03, 0.02, fo, 0.025);
             ellR(v(0.322 * s, 1.3, -0.012), 0.029, 0.08, 0.029, -0.16 * s, 0, fo, 0.02);
             ell(v(0.385 * s, 0.97, -0.018), 0.012, 0.012, 0.012, ha, 0.01);                   // wrist knob
-            ellR(v(0.39 * s, 0.905, 0.006), 0.016, 0.058, 0.04, -0.1 * s, 0, ha, 0.018);     // palm
-            // four long fingers, curled towards the palm
+            ellR(v(0.39 * s, 0.905, 0.006), 0.015, 0.058, 0.038, -0.1 * s, 0, ha, 0.018);    // palm
+            for (int f = 0; f < 4; f++)                                                       // tendons down the back of the hand
+                cone(v(0.398 * s, 0.95, 0.018 - f * 0.012), v(0.402 * s, 0.868, 0.028 - f * 0.0183), 0.0028, 0.0032, ha, 0.006);
+            // four fingers far too long, thin as twigs with knotted knuckles, curled towards the palm
             double[] zs = {0.028, 0.009, -0.01, -0.027};
-            double[][] lens = {{0.066, 0.046, 0.036}, {0.074, 0.051, 0.04}, {0.069, 0.047, 0.037}, {0.056, 0.039, 0.031}};
-            double[] spread = {0.1, 0.03, -0.035, -0.1};
+            double[][] lens = {{0.066, 0.058, 0.049, 0.041}, {0.072, 0.063, 0.053, 0.044}, {0.068, 0.059, 0.05, 0.042}, {0.056, 0.049, 0.042, 0.035}};
+            double[] spread = {0.11, 0.03, -0.04, -0.11};
             for (int f = 0; f < 4; f++) {
                 double[] p = v(0.393 * s, 0.862, zs[f]);
-                double r = 0.0086 - f * 0.0004;
+                double r = 0.0074 - f * 0.0003;
                 double curl = 0.0;
-                for (int seg = 0; seg < 3; seg++) {
-                    curl += seg == 0 ? 0.14 : 0.34;
+                for (int seg = 0; seg < 4; seg++) {
+                    curl += seg == 0 ? 0.1 : 0.27;
                     double[] d = norm(v(-Math.sin(curl) * s, -Math.cos(curl), spread[f]));
                     double[] q = add3(p, d, lens[f][seg]);
                     int bone = seg == 0 ? ha : fi;
-                    cone(p, q, r, r * 0.86, bone, seg == 0 ? 0.012 : 0.006);
-                    ell(p, r * 1.18, r * 1.18, r * 1.18, bone, 0.005);                        // knuckle
+                    cone(p, q, r, r * 0.84, bone, seg == 0 ? 0.01 : 0.004);
+                    ell(p, r * 1.32, r * 1.22, r * 1.32, bone, 0.004);                        // knotted knuckle
                     p = q;
-                    r *= 0.86;
+                    r *= 0.87;
                 }
-                double cl = 0.042 - f * 0.002;
-                double[] d = norm(v(-Math.sin(curl + 0.35) * s, -Math.cos(curl + 0.35), spread[f]));
-                CLAW_BASES.add(new double[]{p[0], p[1], p[2], d[0], d[1], d[2], cl, r * 1.05, fi, s});
+                double cl = 0.056 - f * 0.003;
+                double[] d = norm(v(-Math.sin(curl + 0.3) * s, -Math.cos(curl + 0.3), spread[f]));
+                CLAW_BASES.add(new double[]{p[0], p[1], p[2], d[0], d[1], d[2], cl, r * 1.12, fi, s});
             }
             // thumb
             double[] tp = v(0.384 * s, 0.918, 0.036);
             double[] td = norm(v(-0.25 * s, -0.74, 0.62));
-            double[] t1 = add3(tp, td, 0.042);
-            cone(tp, t1, 0.0105, 0.009, ha, 0.012);
+            double[] t1 = add3(tp, td, 0.05);
+            cone(tp, t1, 0.0095, 0.008, ha, 0.012);
+            ell(t1, 0.0098, 0.009, 0.0098, ha, 0.004);
             double[] td2 = norm(v(-0.4 * s, -0.85, 0.35));
-            double[] t2 = add3(t1, td2, 0.033);
-            cone(t1, t2, 0.009, 0.0078, ha, 0.006);
+            double[] t2 = add3(t1, td2, 0.042);
+            cone(t1, t2, 0.008, 0.0066, ha, 0.004);
             double[] td3 = norm(v(-0.5 * s, -0.85, 0.15));
-            CLAW_BASES.add(new double[]{t2[0], t2[1], t2[2], td3[0], td3[1], td3[2], 0.032, 0.0082, ha, s});
+            CLAW_BASES.add(new double[]{t2[0], t2[1], t2[2], td3[0], td3[1], td3[2], 0.04, 0.0074, ha, s});
         }
 
         // ---------------------------------------------------------- legs and feet
@@ -456,12 +459,17 @@ public class CreatureGen {
             double w = Math.exp(-(ds[i] - best) / 0.013);
             acc[p.bone] = Math.max(acc[p.bone], w);
         }
-        int b0 = 0, b1 = 0;
+        int b0 = 0, b1, b2;
         for (int b = 1; b < acc.length; b++) if (acc[b] > acc[b0]) b0 = b;
         b1 = b0 == 0 ? 1 : 0;
         for (int b = 0; b < acc.length; b++) if (b != b0 && acc[b] > acc[b1]) b1 = b;
-        double w0 = acc[b0], w1 = acc[b1];
-        double t = w0 / (w0 + w1);
+        b2 = -1;
+        for (int b = 0; b < acc.length; b++) if (b != b0 && b != b1 && (b2 < 0 || acc[b] > acc[b2])) b2 = b;
+        // only two bones fit in a vertex: measure both against the third, so the second bone's share
+        // fades to nothing wherever another could take its place. Otherwise neighbouring vertices
+        // that keep different second bones tear apart when a joint bends far.
+        double w0 = acc[b0] - acc[b2], w1 = acc[b1] - acc[b2];
+        double t = w0 / Math.max(1e-9, w0 + w1);
         // sharpen a little so only joints blend
         t = clamp((t - 0.5) * 1.15 + 0.5, 0.5, 1.0);
         outB[0] = b0;
@@ -875,7 +883,7 @@ public class CreatureGen {
     }
 
     static final boolean DEBUG_TEETH = Boolean.getBoolean("debugTeeth");
-    static final int MAT_SKIN = 0, MAT_MOUTH = 1, MAT_TOOTH = 2, MAT_CLAW = 3, MAT_EYE = 4, MAT_SPIT = 5;
+    static final int MAT_SKIN = 0, MAT_MOUTH = 1, MAT_TOOTH = 2, MAT_CLAW = 3, MAT_EYE = 4, MAT_SPIT = 5, MAT_SINEW = 6;
 
     /**
      * A curved horn-like spike (teeth, claws): from base along d, curling by `bend` towards
@@ -959,7 +967,7 @@ public class CreatureGen {
      * The weights run linearly from one bone to the other, so when the jaw drops the thread
      * stretches and sags.
      */
-    static void strand(Part part, double[] a, double[] b, double r, int ba, int bb, int seg) {
+    static void strand(Part part, double[] a, double[] b, double r, int ba, int bb, int seg, int mat) {
         int rings = 10;
         double[] dz = norm(v(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
         double[] ex = norm(Math.abs(dz[1]) < 0.9 ? cross(dz, v(0, 1, 0)) : cross(dz, v(1, 0, 0)));
@@ -967,14 +975,15 @@ public class CreatureGen {
         int start = part.verts.size();
         for (int i = 0; i <= rings; i++) {
             double t = i / (double) rings;
-            double rad = r * (0.4 + 0.6 * Math.pow(Math.abs(2 * t - 1), 1.5));
+            // thinner in the middle, and lumpy
+            double rad = r * (0.4 + 0.6 * Math.pow(Math.abs(2 * t - 1), 1.5)) * (0.8 + 0.4 * Math.abs(Math.sin(t * 17 + a[0] * 900)));
             double[] c = v(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
             for (int s = 0; s < seg; s++) {
                 double ang = 2 * Math.PI * s / seg;
                 double nx = ex[0] * Math.cos(ang) + ey[0] * Math.sin(ang);
                 double ny = ex[1] * Math.cos(ang) + ey[1] * Math.sin(ang);
                 double nz = ex[2] * Math.cos(ang) + ey[2] * Math.sin(ang);
-                part.verts.add(new double[]{c[0] + nx * rad, c[1] + ny * rad, c[2] + nz * rad, nx, ny, nz, ba, MAT_SPIT, bb, 1 - t});
+                part.verts.add(new double[]{c[0] + nx * rad, c[1] + ny * rad, c[2] + nz * rad, nx, ny, nz, ba, mat, bb, 1 - t});
             }
         }
         for (int i = 0; i < rings; i++)
@@ -1062,22 +1071,34 @@ public class CreatureGen {
             }
         }
         // threads of spit between the jaws, out of sight until it opens its mouth
-        double[][] spit = {{-0.93, 0.0011}, {-0.55, 0.0008}, {-0.12, 0.0007}, {0.3, 0.0009}, {0.7, 0.0008}, {0.95, 0.0012}};
+        double[][] spit = {{-0.93, 0.0011}, {-0.42, 0.0008}, {0.3, 0.0009}, {0.95, 0.0012}};
         for (double[] sp : spit) {
             if (!hi && Math.abs(sp[0]) < 0.9) continue;
             double s = sp[0];
             double x = 0.044 * s, z = 0.088 - 0.036 * s * s;
-            strand(part, v(x, 2.0705, z - 0.004), v(x * 0.95 + 0.002, 2.0455, z - 0.007), sp[1], HEAD, JAW, hi ? 6 : 4);
+            strand(part, v(x, 2.0705, z - 0.004), v(x * 0.95 + 0.002, 2.0455, z - 0.007), sp[1], HEAD, JAW, hi ? 6 : 4, MAT_SPIT);
         }
+        // strings of flesh in the corners of the mouth: when the jaw drops they stretch out thin
+        double[][] sinew = {{0.047, 0.061, 0.0026}, {0.043, 0.05, 0.002}};
+        for (int s = -1; s <= 1; s += 2)
+            for (int i = 0; i < (hi ? sinew.length : 1); i++) {
+                double[] sn = sinew[i];
+                strand(part, v(sn[0] * s, 2.0695, sn[1]), v(sn[0] * s * 0.96, 2.0465, sn[1] - 0.005), sn[2], HEAD, JAW, hi ? 6 : 4, MAT_SINEW);
+            }
         // claws on every finger and toe
         for (double[] c : CLAW_BASES) {
             double[] d = v(c[3], c[4], c[5]);
             double s = c[9];
             // claws hook towards the palm / ground
             double[] curl = norm(v(-s * 0.7, -0.3, 0.2));
-            if ((int) c[8] == side(FOOT, (int) s)) curl = v(0, -1, -0.2);
-            spike(part, v(c[0] - d[0] * 0.004, c[1] - d[1] * 0.004, c[2] - d[2] * 0.004), d, curl, c[6], c[7], 0.9,
+            boolean toe = (int) c[8] == side(FOOT, (int) s);
+            if (toe) curl = v(0, -1, -0.2);
+            spike(part, v(c[0] - d[0] * 0.004, c[1] - d[1] * 0.004, c[2] - d[2] * 0.004), d, curl, c[6], c[7], toe ? 0.9 : 1.2,
                     (int) c[8], MAT_CLAW, seg, null, 1, 0);
+            if (hi && c == CLAW_BASES.get(1)) {
+                double[] tip = part.verts.get(part.verts.size() - 1);
+                System.out.printf("right middle claw tip (%.4f, %.4f, %.4f)%n", tip[0], tip[1], tip[2]);
+            }
         }
         for (double[] e : EYES) sphere(part, v(e[0], e[1], e[2]), e[3], HEAD, MAT_EYE);
         System.out.println((hi ? "LOD0" : "LOD1") + " teeth " + teeth + " (" + lost + " missing)");
@@ -1125,7 +1146,7 @@ public class CreatureGen {
             if (mat == MAT_TOOTH) {
                 double back = clamp(Math.abs(pv[0]) / 0.045, 0, 1);
                 o.extra[(nb + k) * 4] = (byte) Math.round((0.92 - 0.45 * back * back) * 255);
-            } else if (mat == MAT_SPIT) {
+            } else if (mat == MAT_SPIT || mat == MAT_SINEW) {
                 o.extra[(nb + k) * 4] = (byte) Math.round(0.75 * 255);
             }
         });

@@ -106,7 +106,8 @@ public final class CreatureRenderer {
             if (rs.creatureLookAt && Math.abs(rel) < 2.0f) {
                 pose.lookYaw = -clamp(rel, -1.1f, 1.1f);
                 float dist = (float) Math.sqrt(dx * dx + dz * dz);
-                pose.lookPitch = clamp((float) Math.atan2(2.0f - r.camY, Math.max(dist, 0.5f)) * 0.8f, -0.3f, 0.5f);
+                // from wherever its head is: high when it stands, low when it comes on all fours
+                pose.lookPitch = clamp((float) Math.atan2(pose.headY - 0.035f - r.camY, Math.max(dist, 0.5f)) * 0.8f, -0.5f, 0.5f);
             } else {
                 pose.lookYaw *= 0.9f;
                 pose.lookPitch *= 0.9f;

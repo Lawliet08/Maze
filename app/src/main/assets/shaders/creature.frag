@@ -18,7 +18,7 @@ flat in float vMat;
 
 layout(location = 0) out vec4 oColor;
 
-const float MAT_SKIN = 0.0, MAT_MOUTH = 1.0, MAT_TOOTH = 2.0, MAT_CLAW = 3.0, MAT_EYE = 4.0, MAT_SPIT = 5.0;
+const float MAT_SKIN = 0.0, MAT_MOUTH = 1.0, MAT_TOOTH = 2.0, MAT_CLAW = 3.0, MAT_EYE = 4.0, MAT_SPIT = 5.0, MAT_SINEW = 6.0;
 
 float ridge(float n) {
     return 1.0 - abs(n * 2.0 - 1.0);
@@ -96,6 +96,28 @@ void main() {
             float fv = ridge(noise3(p * vec3(140.0, 110.0, 140.0) + 4.0)) * 0.65 + ridge(noise3(p * 300.0 + 1.0)) * 0.35;
             faceVein = smoothstep(0.74, 0.92, fv) * max(nearEye, nearMouth) * mid;
         }
+        // it has wept blood: dried runs from the lower lids down over the cheekbones, two under
+        // one eye and one under the other, ragged and fading as they go
+        float tears = 0.0;
+        if (face && p.z > 0.05) {
+            float sx = sign(p.x);
+            int runs = sx > 0.0 ? 2 : 1;
+            for (int k = 0; k < 2; k++) {
+                if (k >= runs) break;
+                float fk = float(k);
+                float x0 = ec.x + sx * (fk * 0.008 - 0.002) + 0.0016 * sin(p.y * 230.0 + fk * 2.0 + sx);
+                float len = 0.045 + 0.03 * fract(fk * 0.37 + sx * 0.21 + 0.4);
+                float top = ec.y - 0.008, bot = top - len;
+                float prog = clamp((top - p.y) / len, 0.0, 1.0);
+                float w = 0.0008 + 0.0016 * noise3(vec3(p.y * 140.0, fk * 7.0 + sx, 3.0)) * (1.0 - 0.5 * prog);
+                float along = smoothstep(top + 0.002, top - 0.003, p.y) * smoothstep(bot - 0.006, bot + 0.004, p.y);
+                tears = max(tears, smoothstep(w * 1.5, w * 0.5, abs(p.x - x0)) * along * (1.0 - 0.45 * prog));
+            }
+            // and pooled along the lower lid
+            tears = max(tears, smoothstep(0.009, 0.004, length((p - ec - vec3(0.0, -0.011, 0.004)) * vec3(0.7, 1.6, 1.0))) * 0.8);
+        }
+        // where it has started to rot: a brownish bloom
+        float rot = face ? 0.0 : smoothstep(0.6, 0.76, fbm3(p * 11.0 + 40.0));
         // marbling: a coarser web of dark vessels showing through, readable from a distance
         float marble = smoothstep(0.84, 0.97, ridge(noise3(p * 15.0 + 5.0))) * smoothstep(0.4, 0.68, fbm3(p * 2.6 + 8.0));
         h = pores * 0.1 * fine + crepe * 0.3 * mid + vein * 0.35 + faceVein * 0.12 + marble * 0.2;
@@ -123,6 +145,8 @@ void main() {
         // filth on the hands, feet and knees
         float filth = smoothstep(1.0, 0.82, p.y) * smoothstep(0.3, 0.37, abs(p.x)) + smoothstep(0.2, 0.0, p.y);
         albedo = mix(albedo, vec3(0.035, 0.028, 0.02), clamp(filth, 0.0, 1.0) * 0.75);
+        albedo = mix(albedo, vec3(0.05, 0.046, 0.027), rot * 0.55);
+        albedo = mix(albedo, vec3(0.022, 0.004, 0.003), tears * 0.9);
         // blood: smeared round the mouth, run down the chin, neck and chest, caked on the hands
         float smear = smoothstep(0.38, 0.68, fbm3(p * 38.0 + 5.0));
         float mouthArea = smoothstep(0.025, 0.0, length((p - vec3(0.0, 2.058, 0.096)) * vec3(0.6, 1.0, 1.0)) - 0.02);
@@ -138,6 +162,15 @@ void main() {
         rough = mix(0.5 + 0.12 * blot2, mix(0.6, 0.24, fresh), blood) - 0.1 * vein;
         // clammy in patches rather than glossy all over
         wet = (0.12 + 0.4 * smoothstep(0.5, 0.8, blot)) * (1.0 - blood) + blood * fresh * 0.9;
+        rough = mix(rough, 0.55, tears);
+        rough = mix(rough, 0.62, rot * 0.5);
+        // the long fingers are dying from the tips: mottled purple going black, dry and dull
+        float hand = smoothstep(0.24, 0.29, abs(p.x)) * smoothstep(0.9, 0.84, p.y);
+        float necro = hand * smoothstep(0.86, 0.7, p.y) + smoothstep(0.06, 0.03, p.y) * smoothstep(0.08, 0.13, p.z) * 0.8;
+        necro = clamp(necro * (0.75 + 0.5 * blot), 0.0, 1.0);
+        albedo = mix(albedo, mix(vec3(0.035, 0.018, 0.03), vec3(0.011, 0.008, 0.009), necro), necro);
+        rough = mix(rough, 0.7, necro);
+        wet *= 1.0 - 0.7 * necro;
         sss = 0.45;
         // the gums, wet and dark, where the lips should be
         if (face && p.y < 2.1) {
@@ -189,12 +222,20 @@ void main() {
         wet = 1.0;
         sss = 0.0;
         ao = mix(ao, 1.0, 0.5);
-    } else {
+    } else if (vMat < 5.5) {
         // ---- spit: thin threads between the jaws, catching the light
-        albedo = vec3(0.06, 0.055, 0.045);
-        rough = 0.06;
+        albedo = vec3(0.035, 0.032, 0.026);
+        rough = 0.12;
         wet = 1.0;
         sss = 0.0;
+    } else {
+        // ---- strings of raw flesh in the corners of the mouth, stretched thin when it gapes
+        float n = noise3(p * 600.0);
+        albedo = mix(vec3(0.09, 0.02, 0.017), vec3(0.045, 0.008, 0.007), n);
+        h = n * 0.3;
+        rough = 0.28;
+        wet = 0.9;
+        sss = 0.35;
     }
 
     vec3 N = h != 0.0 ? bump(Ng, h, vMat < 0.5 ? 0.0016 : 0.0008) : Ng;

@@ -27,7 +27,8 @@ Download [`dist/Hollows.apk`](dist/Hollows.apk) to your phone, open it, and allo
 - **The stalker** lies still for a while after each level starts, then wanders. Over time it drifts
   towards you. When it sees you, it stops and stares. Then it screams and comes for you.
   It follows the sound of your running only while the sight of you is fresh. Break line of sight,
-  keep moving, turn the light off, and it may lose you.
+  keep moving, turn the light off, and it may lose you. When it hunts, it drops onto all fours.
+  You can hear its joints crack when it twitches.
 - Signs that it's close: your heartbeat and breathing speed up, static rises (from its
   direction), lamps and the flashlight stutter, the picture turns red and grainy, and the phone
   pulses with your heartbeat.
@@ -55,13 +56,20 @@ built offline by `tools/CreatureGen.java`.
 - `tools/CreatureGen.java` → `assets/creature.bin`: the stalker is sculpted from signed distance
   fields, meshed with surface nets, then simplified with QEM into two LODs. Its face is a skull
   with the skin shrunk onto it: deep orbits with small black eyes, a rotted-away nose, and a
-  lipless mouth of crooked, broken teeth with threads of spit that stretch when the jaw drops.
-  It has claws, ambient occlusion and thickness baked in, and a 23-bone skeleton.
-  - `gfx/CreaturePose.java` animates it procedurally: a crooked, lopsided idle, a dragging
-    stop-motion walk, a loping run, a stare in which the jaw slowly sags open, and the lunge, in
-    which both clawed hands close in around your face.
-  - `shaders/creature.frag` shades it with dead, mottled skin, veins crawling from the eyes and
-    mouth, bared gums, blood, and black eyes that throw the torchlight back.
+  lipless mouth of crooked, broken teeth with threads of spit and torn sinew that stretch when
+  the jaw unhinges. Its hands are long and spidery, with knotted four-jointed fingers and hooked
+  claws. Ambient occlusion and thickness are baked in, and it has a 23-bone skeleton.
+  - `gfx/CreaturePose.java` animates it procedurally:
+    - a crooked, lopsided idle and a dragging, stop-motion walk
+    - a sprint on all fours, with its head craned up at you
+    - a stare in which its head slowly rolls over further than a neck can bend, and its jaw
+      hangs open off its hinge
+    - a scream with its head thrown back
+    - sudden spasms that snap its head and twitch its fingers
+    - the lunge, in which its jaw drops wide and both hands close in around your face
+  - `shaders/creature.frag` shades it with dead, mottled skin, rot, veins crawling from the eyes
+    and mouth, dried blood run down from the eyes, blackened fingertips, bared gums, and black
+    eyes that throw the torchlight back.
 - `Game.java`:
   - player movement and collision
   - the stalker's senses (sight depends on your light, hearing on path distance) and its states:
