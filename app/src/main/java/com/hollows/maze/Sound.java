@@ -8,25 +8,46 @@ import java.util.ArrayList;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
- * Every sound is synthesized live in stereo: a low drone, a heartbeat that speeds up as the
- * stalker closes in, radio-like static panned towards it, its footsteps, breathing, and one-shot
- * effects. Headphones make the panning useful for locating the creature.
+ * Every sound is synthesized live: no samples ship with the game. Sounds can be placed in the
+ * maze (positions in tile units), and are then panned, faded with distance, muffled behind walls
+ * and behind the listener's head, and sent into a corridor reverb. Under them run continuous
+ * layers: a slowly shifting drone with "tension strings", wind, the hum of nearby lamps, the
+ * player's heartbeat and breathing, and radio static that leans towards the creature.
+ * Headphones make the positioning genuinely useful.
  */
-final class Sound implements Runnable {
-    static final int SR = 22050;
-    private static final float TAU = (float) (Math.PI * 2);
+public final class Sound implements Runnable {
+    public static final int SR = 44100;
 
-    static final int FOOT = 0, THUD = 1, PICKUP = 2, BATTERY = 3, SCREAM = 4, CLANG = 5, UNLOCK = 6,
-            WHISPER = 7, CLICK = 8;
+    // one-shot sounds
+    public static final int STEP = 0, C_STEP = 1, C_RUN = 2, KEY = 3, BATTERY = 4, SCREAM = 5, SLAM = 6,
+            UNLOCK = 7, WHISPER = 8, CLICK = 9, KNOCK = 10, MUSICBOX = 11, GROWL = 12, CLICKS = 13,
+            STINGER = 14, BREATH = 15, DRIP = 16, CREAK = 17, SPARK = 18, HOWL = 19, DOOR = 20, LOCKED = 21,
+            THUMP = 22, SHRIEK = 23;
+    private static final float[] DUR = {0.16f, 0.32f, 0.28f, 0.7f, 0.5f, 1.9f, 2.4f, 1.4f, 1.9f, 0.06f,
+            1.3f, 11f, 1.6f, 1.5f, 3.2f, 1.7f, 0.9f, 1.4f, 0.9f, 3.2f, 3.2f, 1.1f, 0.9f, 1.3f};
 
     private static final class Voice {
         int type;
-        float t, dur, vol, pan, ph, ph2, lp, lp2;
+        float t, dur, vol;
+        boolean positional;
+        float x, y, pan, muffle;
+        // per-voice synth state
+        float ph, ph2, ph3, a, b, c, d, e, f, g;
+        int seed;
+        // spatial filter state
+        float gl, gr, lpL, lpR, send, lpc;
     }
 
-    // live parameters, written by the game thread
-    volatile float droneVol = 0.6f, heartBpm = 62f, heartVol = 0f, staticVol = 0f, staticPan = 0f,
-            breathVol = 0f, master = 1f;
+    // ---------------------------------------------------------------- live parameters (game thread)
+    public volatile float master = 1f;
+    public volatile float droneVol = 0.7f, tension = 0f;
+    public volatile float heartBpm = 64f, heartVol = 0f;
+    public volatile float breathVol = 0f, breathRate = 0.3f;
+    public volatile float staticVol = 0f, staticX, staticY;
+    public volatile float windVol = 0.5f;
+    public volatile float humVol = 0f, humX, humY;
+    private volatile float lx, ly, lyaw;
+    private volatile boolean clearRequested;
 
     private final ConcurrentLinkedQueue<Voice> pending = new ConcurrentLinkedQueue<>();
     private final ArrayList<Voice> voices = new ArrayList<>();
@@ -34,14 +55,62 @@ final class Sound implements Runnable {
     private Thread thread;
     private AudioTrack track;
 
-    // synth state (audio thread only)
-    private int rng = 0x2545F491;
-    private float dPh1, dPh2, dPh3, lfo, rumble, stHold, bLp1, bLp2, breathPh;
-    private int stCount;
-    private float hbT, hbPh1, hbPh2;
-    private float sDroneVol, sHeartVol, sStaticVol, sBreathVol, sPan;
+    /** Where the listener is (tiles) and which way they face (radians, 0 = +x). */
+    public void listener(float x, float y, float yaw) {
+        lx = x;
+        ly = y;
+        lyaw = yaw;
+    }
 
-    synchronized void start() {
+    /** A sound in the listener's head, centred. */
+    public void play(int type, float vol) {
+        play(type, vol, 0f);
+    }
+
+    /** A sound in the listener's head, panned -1 (left) .. 1 (right). */
+    public void play(int type, float vol, float pan) {
+        if (pendingFull()) return;
+        Voice v = make(type, vol);
+        v.pan = Math.max(-1f, Math.min(1f, pan));
+        pending.add(v);
+    }
+
+    /** A sound somewhere in the maze. muffle: 0 in plain view .. 1 through walls. */
+    public void playAt(int type, float vol, float x, float y, float muffle) {
+        if (pendingFull()) return;
+        Voice v = make(type, vol);
+        v.positional = true;
+        v.x = x;
+        v.y = y;
+        v.muffle = Math.max(0f, Math.min(1f, muffle));
+        pending.add(v);
+    }
+
+    private int seeds = 0x1234567;
+
+    /** Nothing drains the queue while the audio thread is stopped; don't let it grow. */
+    private boolean pendingFull() {
+        int n = 0;
+        for (Voice ignored : pending) if (++n >= 48) return true;
+        return false;
+    }
+
+    private Voice make(int type, float vol) {
+        Voice v = new Voice();
+        v.type = type;
+        v.vol = vol;
+        v.dur = DUR[type];
+        seeds = seeds * 1103515245 + 12345;
+        v.seed = seeds | 1;
+        return v;
+    }
+
+    public void clearVoices() {
+        pending.clear();
+        clearRequested = true;
+    }
+
+    public synchronized void start() {
         if (running) return;
         try {
             int min = AudioTrack.getMinBufferSize(SR, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
@@ -55,7 +124,7 @@ final class Sound implements Runnable {
                             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                             .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                             .build())
-                    .setBufferSizeInBytes(Math.max(min, 4096))
+                    .setBufferSizeInBytes(Math.max(min, 8192))
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build();
             track.play();
@@ -69,44 +138,44 @@ final class Sound implements Runnable {
         thread.start();
     }
 
-    synchronized void stop() {
+    public synchronized void stop() {
         running = false;
         if (thread != null) {
-            try { thread.join(500); } catch (InterruptedException ignored) { }
+            try {
+                thread.join(600);
+            } catch (InterruptedException ignored) {
+            }
             thread = null;
         }
         if (track != null) {
-            try { track.stop(); } catch (Exception ignored) { }
+            try {
+                track.stop();
+            } catch (Exception ignored) {
+            }
             track.release();
             track = null;
         }
     }
 
-    void play(int type, float vol, float pan) {
-        Voice v = new Voice();
-        v.type = type;
-        v.vol = vol;
-        v.pan = Math.max(-1f, Math.min(1f, pan));
-        switch (type) {
-            case FOOT: v.dur = 0.11f; break;
-            case THUD: v.dur = 0.4f; break;
-            case PICKUP: v.dur = 2.2f; break;
-            case BATTERY: v.dur = 0.25f; break;
-            case SCREAM: v.dur = 2.2f; break;
-            case CLANG: v.dur = 3.5f; break;
-            case UNLOCK: v.dur = 3f; break;
-            case WHISPER: v.dur = 1.8f; break;
-            case CLICK: v.dur = 0.05f; break;
-        }
-        pending.add(v);
+    // ================================================================ DSP helpers (audio thread)
+
+    private static final int SIN_N = 4096;
+    private static final float[] SIN = new float[SIN_N + 1];
+
+    static {
+        for (int i = 0; i <= SIN_N; i++) SIN[i] = (float) Math.sin(2 * Math.PI * i / SIN_N);
     }
 
-    void clearVoices() {
-        pending.clear();
-        clearRequested = true;
+    /** sin(2*pi*p) for a phase in cycles. */
+    private static float sn(float p) {
+        p -= (float) Math.floor(p);
+        float f = p * SIN_N;
+        int i = (int) f;
+        float fr = f - i;
+        return SIN[i] + (SIN[i + 1] - SIN[i]) * fr;
     }
 
-    private volatile boolean clearRequested;
+    private int rng = 0x2545F491;
 
     private float noise() {
         rng ^= rng << 13;
@@ -115,102 +184,113 @@ final class Sound implements Runnable {
         return rng * (1f / 2147483648f);
     }
 
+    private static float vnoise(Voice v) {
+        v.seed ^= v.seed << 13;
+        v.seed ^= v.seed >>> 17;
+        v.seed ^= v.seed << 5;
+        return v.seed * (1f / 2147483648f);
+    }
+
+    /** A 2-pole resonator (band-pass) on a 3-slot state: returns the filtered sample. */
+    private static final class Reso {
+        float y1, y2, a1, a2, g;
+
+        void set(float freq, float q) {
+            float w = (float) (2 * Math.PI * freq / SR);
+            float r = (float) Math.exp(-w / (2 * q));
+            a1 = 2 * r * (float) Math.cos(w);
+            a2 = -r * r;
+            g = (1 - r);
+        }
+
+        float run(float x) {
+            float y = g * x + a1 * y1 + a2 * y2;
+            y2 = y1;
+            y1 = y;
+            return y;
+        }
+    }
+
+    // reverb: a small Freeverb (lowpass-feedback combs into allpasses), stereo by offset lengths
+    private static final int[] COMB = {1116, 1188, 1277, 1356, 1422, 1491};
+    private static final int[] ALLP = {556, 441};
+    private final float[][] combL = new float[6][], combR = new float[6][];
+    private final int[] combIdxL = new int[6], combIdxR = new int[6];
+    private final float[] combLpL = new float[6], combLpR = new float[6];
+    private final float[][] apL = new float[2][], apR = new float[2][];
+    private final int[] apIdxL = new int[2], apIdxR = new int[2];
+
+    private void initReverb() {
+        for (int i = 0; i < 6; i++) {
+            combL[i] = new float[COMB[i]];
+            combR[i] = new float[COMB[i] + 23];
+        }
+        for (int i = 0; i < 2; i++) {
+            apL[i] = new float[ALLP[i]];
+            apR[i] = new float[ALLP[i] + 23];
+        }
+    }
+
+    private float revOutL, revOutR;
+
+    private void reverb(float inL, float inR) {
+        final float fb = 0.86f, damp = 0.42f;
+        float oL = 0, oR = 0;
+        for (int i = 0; i < 6; i++) {
+            float[] bl = combL[i];
+            int il = combIdxL[i];
+            float yl = bl[il];
+            combLpL[i] = yl * (1 - damp) + combLpL[i] * damp;
+            bl[il] = inL + combLpL[i] * fb;
+            combIdxL[i] = ++il >= bl.length ? 0 : il;
+            oL += yl;
+            float[] br = combR[i];
+            int ir = combIdxR[i];
+            float yr = br[ir];
+            combLpR[i] = yr * (1 - damp) + combLpR[i] * damp;
+            br[ir] = inR + combLpR[i] * fb;
+            combIdxR[i] = ++ir >= br.length ? 0 : ir;
+            oR += yr;
+        }
+        for (int i = 0; i < 2; i++) {
+            float[] bl = apL[i];
+            int il = apIdxL[i];
+            float bo = bl[il];
+            bl[il] = oL + bo * 0.5f;
+            oL = bo - oL;
+            apIdxL[i] = ++il >= bl.length ? 0 : il;
+            float[] br = apR[i];
+            int ir = apIdxR[i];
+            float bor = br[ir];
+            br[ir] = oR + bor * 0.5f;
+            oR = bor - oR;
+            apIdxR[i] = ++ir >= br.length ? 0 : ir;
+        }
+        revOutL = oL;
+        revOutR = oR;
+    }
+
+    // ================================================================ continuous layers state
+
+    private float dPh1, dPh2, dPh3, dPh4, lfo1, lfo2, rumble, airLp1, airLp2;
+    private float tPh1, tPh2, tPh3, tTrem;
+    private float hbT, hbPh1, hbPh2;
+    private float brPh, brLp1, brLp2, brLp3;
+    private float stHold, stLp;
+    private int stCount;
+    private float wLpL, wLpR, wLp2L, wLp2R, gust, gustT;
+    private float humPh;
+    private float sDrone, sTension, sHeart, sBreath, sStatic, sWind, sHum, sMaster = 1f;
+    private final Reso brF1 = new Reso(), brF2 = new Reso();
+
+    private boolean dspReady;
+
     @Override
     public void run() {
         final int N = 256;
         short[] buf = new short[N * 2];
-        final float dt = 1f / SR;
         while (running) {
-            if (clearRequested) { voices.clear(); clearRequested = false; }
-            Voice nv;
-            while ((nv = pending.poll()) != null) voices.add(nv);
-
-            float tDrone = droneVol, tHeart = heartVol, tStatic = staticVol, tBreath = breathVol, tPan = staticPan;
-            float bpm = Math.max(30f, heartBpm), mv = master;
-            for (int i = 0; i < N; i++) {
-                // smooth parameter changes to avoid clicks
-                sDroneVol += (tDrone - sDroneVol) * 0.0005f;
-                sHeartVol += (tHeart - sHeartVol) * 0.001f;
-                sStaticVol += (tStatic - sStaticVol) * 0.002f;
-                sBreathVol += (tBreath - sBreathVol) * 0.001f;
-                sPan += (tPan - sPan) * 0.002f;
-
-                float L = 0, R = 0;
-
-                // drone: detuned low sines + a tritone above + sub rumble
-                dPh1 += TAU * 55f * dt;
-                dPh2 += TAU * 55.35f * dt;
-                dPh3 += TAU * 77.78f * dt;
-                lfo += TAU * 0.06f * dt;
-                if (dPh1 > TAU) dPh1 -= TAU;
-                if (dPh2 > TAU) dPh2 -= TAU;
-                if (dPh3 > TAU) dPh3 -= TAU;
-                if (lfo > TAU) lfo -= TAU;
-                float n = noise();
-                rumble += (n - rumble) * 0.015f;
-                float drone = ((float) Math.sin(dPh1) + (float) Math.sin(dPh2)) * 0.32f
-                        + (float) Math.sin(dPh3) * 0.16f * (0.5f + 0.5f * (float) Math.sin(lfo))
-                        + rumble * 1.6f;
-                drone *= sDroneVol * 0.32f;
-                L += drone * (0.9f + 0.1f * (float) Math.sin(lfo * 3));
-                R += drone * (0.9f + 0.1f * (float) Math.cos(lfo * 3));
-
-                // heartbeat: lub ... dub
-                hbT += dt;
-                float period = 60f / bpm;
-                if (hbT >= period) { hbT -= period; hbPh1 = 0; hbPh2 = 0; }
-                float hb = 0;
-                if (hbT < 0.16f) {
-                    hbPh1 += TAU * (62f - hbT * 120f) * dt;
-                    hb += ((float) Math.sin(hbPh1) + 0.35f * (float) Math.sin(hbPh1 * 2)) * (float) Math.exp(-hbT * 28f);
-                }
-                float t2 = hbT - Math.min(0.24f, period * 0.32f);
-                if (t2 >= 0 && t2 < 0.16f) {
-                    hbPh2 += TAU * (56f - t2 * 100f) * dt;
-                    hb += 0.7f * ((float) Math.sin(hbPh2) + 0.35f * (float) Math.sin(hbPh2 * 2)) * (float) Math.exp(-t2 * 30f);
-                }
-                hb *= sHeartVol * 0.75f;
-                L += hb;
-                R += hb;
-
-                // static: crackling noise, panned towards the stalker
-                if (--stCount <= 0) {
-                    stCount = 60 + (int) ((noise() + 1) * 400);
-                    stHold = noise() > 0.2f ? 1f : 0.25f;
-                }
-                float st = noise() * stHold * sStaticVol * 0.32f;
-                float gl = (float) Math.sqrt(0.5f * (1f - sPan)), gr = (float) Math.sqrt(0.5f * (1f + sPan));
-                L += st * gl;
-                R += st * gr;
-
-                // breathing: band-passed noise with a slow in/out envelope
-                breathPh += 0.55f * dt * (1f + sBreathVol);
-                if (breathPh > 1) breathPh -= 1;
-                bLp1 += (n - bLp1) * 0.12f;
-                bLp2 += (bLp1 - bLp2) * 0.02f;
-                float env = (float) Math.sin(breathPh * Math.PI);
-                float br = (bLp1 - bLp2) * env * env * sBreathVol * 0.9f;
-                L += br;
-                R += br;
-
-                // one-shot voices
-                for (int k = voices.size() - 1; k >= 0; k--) {
-                    Voice v = voices.get(k);
-                    float s = voice(v, dt);
-                    float vl = (float) Math.sqrt(0.5f * (1f - v.pan)), vr = (float) Math.sqrt(0.5f * (1f + v.pan));
-                    L += s * vl * 1.41f;
-                    R += s * vr * 1.41f;
-                    v.t += dt;
-                    if (v.t >= v.dur) voices.remove(k);
-                }
-
-                L *= mv;
-                R *= mv;
-                L = L > 1 ? 1 : L < -1 ? -1 : L;
-                R = R > 1 ? 1 : R < -1 ? -1 : R;
-                buf[i * 2] = (short) (L * 32000);
-                buf[i * 2 + 1] = (short) (R * 32000);
-            }
+            render(buf, N);
             AudioTrack tr = track;
             if (tr == null) break;
             try {
@@ -221,80 +301,546 @@ final class Sound implements Runnable {
         }
     }
 
+    /** Synthesizes N stereo frames into buf (interleaved). Audio thread only (or a test). */
+    /** Clean below 0.6, then a smooth knee that never quite reaches full scale: no hard clipping. */
+    private static float saturate(float x) {
+        float a = Math.abs(x);
+        if (a <= 0.6f) return x;
+        float u = (a - 0.6f) * 2.5f;
+        float y = 0.6f + 0.4f * u / (1f + u);
+        return x < 0 ? -y : y;
+    }
+
+    void render(short[] buf, int N) {
+        if (!dspReady) {
+            initReverb();
+            brF1.set(620, 3);
+            brF2.set(1650, 4);
+            dspReady = true;
+        }
+        final float dt = 1f / SR;
+        {
+            if (clearRequested) {
+                voices.clear();
+                clearRequested = false;
+            }
+            Voice nv;
+            while ((nv = pending.poll()) != null) if (voices.size() < 40) voices.add(nv);
+
+            // block-rate spatial parameters for positional voices
+            float Lx = lx, Ly = ly, yaw = lyaw;
+            float fx = (float) Math.cos(yaw), fy = (float) Math.sin(yaw);
+            float rx = -fy, ry = fx;
+            for (int k = 0; k < voices.size(); k++) {
+                Voice v = voices.get(k);
+                float pan, gain = 1f, behind = 0f, send = 0.22f;
+                if (v.positional) {
+                    float dx = v.x - Lx, dy = v.y - Ly;
+                    float d = (float) Math.sqrt(dx * dx + dy * dy);
+                    if (d > 1e-3f) {
+                        pan = (dx * rx + dy * ry) / d;
+                        behind = Math.max(0f, -(dx * fx + dy * fy) / d);
+                    } else pan = 0f;
+                    pan *= Math.min(0.85f, d * 1.5f); // a little of everything reaches both ears
+                    gain = 1f / (float) Math.sqrt(1f + 0.28f * d * d);
+                    gain *= 1f - 0.45f * v.muffle;
+                    send = 0.2f + Math.min(0.55f, d * 0.05f) + v.muffle * 0.35f;
+                } else pan = Math.max(-0.9f, Math.min(0.9f, v.pan));
+                float gl = (float) Math.sqrt(0.5f * (1f - pan)), gr = (float) Math.sqrt(0.5f * (1f + pan));
+                v.gl = gl * gain * 1.41f;
+                v.gr = gr * gain * 1.41f;
+                // low-pass coefficient: walls, the back of the head
+                v.muffle = v.positional ? v.muffle : 0f;
+                v.send = send;
+                v.lpc = Math.max(0.04f, 1f - 0.85f * v.muffle - 0.35f * behind);
+            }
+
+            float tDrone = droneVol, tTen = tension, tHeart = heartVol, tBreath = breathVol, tStatic = staticVol,
+                    tWind = windVol, tHum = humVol, tMaster = master;
+            float bpm = Math.max(30f, heartBpm), bRate = Math.max(0.1f, breathRate);
+            // static and hum are placed too
+            float sdx = staticX - Lx, sdy = staticY - Ly, sd = (float) Math.sqrt(sdx * sdx + sdy * sdy) + 1e-3f;
+            float stPan = (sdx * rx + sdy * ry) / sd;
+            float stGl = (float) Math.sqrt(0.5f * (1f - stPan)), stGr = (float) Math.sqrt(0.5f * (1f + stPan));
+            float hdx = humX - Lx, hdy = humY - Ly, hd = (float) Math.sqrt(hdx * hdx + hdy * hdy) + 1e-3f;
+            float huPan = (hdx * rx + hdy * ry) / hd;
+            float huGl = (float) Math.sqrt(0.5f * (1f - huPan)), huGr = (float) Math.sqrt(0.5f * (1f + huPan));
+
+            for (int i = 0; i < N; i++) {
+                sDrone += (tDrone - sDrone) * 0.0002f;
+                sTension += (tTen - sTension) * 0.00008f;
+                sHeart += (tHeart - sHeart) * 0.0006f;
+                sBreath += (tBreath - sBreath) * 0.0004f;
+                sStatic += (tStatic - sStatic) * 0.001f;
+                sWind += (tWind - sWind) * 0.0002f;
+                sHum += (tHum - sHum) * 0.0006f;
+                sMaster += (tMaster - sMaster) * 0.002f;
+
+                float L = 0, R = 0, sendL = 0, sendR = 0;
+                float n = noise();
+
+                // ---- drone: two detuned low tones a tritone apart, a sub, and dark air
+                lfo1 += 0.031f * dt;
+                lfo2 += 0.0137f * dt;
+                if (lfo1 > 1) lfo1 -= 1;
+                if (lfo2 > 1) lfo2 -= 1;
+                float drift = sn(lfo2) * 0.6f;
+                dPh1 += (41.2f + drift) * dt;
+                dPh2 += (41.45f - drift) * dt;
+                dPh3 += 58.27f * dt;
+                dPh4 += 20.6f * dt;
+                if (dPh1 > 1) dPh1 -= 1;
+                if (dPh2 > 1) dPh2 -= 1;
+                if (dPh3 > 1) dPh3 -= 1;
+                if (dPh4 > 1) dPh4 -= 1;
+                rumble += (n - rumble) * 0.008f;
+                airLp1 += (n - airLp1) * 0.05f;
+                airLp2 += (airLp1 - airLp2) * 0.05f;
+                float sw = 0.5f + 0.5f * sn(lfo1);
+                float drone = (sn(dPh1) + sn(dPh2)) * 0.28f + sn(dPh3) * 0.11f * sw + sn(dPh4) * 0.2f
+                        + rumble * 2.2f + (airLp1 - airLp2) * 0.5f * (1 - sw);
+                drone *= sDrone * 0.3f;
+                L += drone * (0.85f + 0.15f * sn(lfo1 * 3));
+                R += drone * (0.85f + 0.15f * sn(lfo1 * 3 + 0.25f));
+
+                // ---- tension strings: a dissonant high cluster with a nervous tremolo
+                if (sTension > 0.002f) {
+                    tPh1 += 1244.5f * dt;
+                    tPh2 += 1318.5f * dt;
+                    tPh3 += 932.3f * dt;
+                    tTrem += (6.5f + sTension * 5f) * dt;
+                    if (tPh1 > 1) tPh1 -= 1;
+                    if (tPh2 > 1) tPh2 -= 1;
+                    if (tPh3 > 1) tPh3 -= 1;
+                    if (tTrem > 1) tTrem -= 1;
+                    float trem = 0.6f + 0.4f * sn(tTrem);
+                    float str = (sn(tPh1) * 0.5f + sn(tPh2) * 0.4f + sn(tPh3) * 0.35f) * trem * sTension * sTension * 0.05f;
+                    L += str * 0.8f;
+                    R += str;
+                    sendL += str;
+                    sendR += str;
+                }
+
+                // ---- wind moving through the corridors
+                gustT -= dt;
+                if (gustT <= 0) gustT = 0.05f;
+                gust += ((0.4f + 0.6f * sn(lfo2 * 7 + 0.3f) * sn(lfo1 * 2)) - gust) * 0.00005f;
+                float nR = noise();
+                wLpL += (n - wLpL) * 0.012f;
+                wLpR += (nR - wLpR) * 0.012f;
+                wLp2L += (wLpL - wLp2L) * 0.03f;
+                wLp2R += (wLpR - wLp2R) * 0.03f;
+                float wv = sWind * (0.3f + 0.7f * Math.abs(gust)) * 1.6f;
+                L += (wLpL - wLp2L * 0.6f) * wv;
+                R += (wLpR - wLp2R * 0.6f) * wv;
+
+                // ---- lamp hum: mains buzz with harmonics, from the nearest lit lamp
+                if (sHum > 0.001f) {
+                    humPh += 100f * dt;
+                    if (humPh > 1) humPh -= 1;
+                    float h = sn(humPh) * 0.5f + sn(humPh * 2) * 0.3f + sn(humPh * 3) * 0.25f + sn(humPh * 5) * 0.12f;
+                    h *= sHum * 0.035f;
+                    L += h * huGl;
+                    R += h * huGr;
+                }
+
+                // ---- heartbeat: lub ... dub
+                hbT += dt;
+                float period = 60f / bpm;
+                if (hbT >= period) {
+                    hbT -= period;
+                    hbPh1 = 0;
+                    hbPh2 = 0;
+                }
+                if (sHeart > 0.001f) {
+                    float hb = 0;
+                    if (hbT < 0.16f) {
+                        hbPh1 += (58f - hbT * 110f) * dt;
+                        hb += (sn(hbPh1) + 0.3f * sn(hbPh1 * 2)) * (float) Math.exp(-hbT * 26f);
+                    }
+                    float t2 = hbT - Math.min(0.24f, period * 0.32f);
+                    if (t2 >= 0 && t2 < 0.16f) {
+                        hbPh2 += (52f - t2 * 90f) * dt;
+                        hb += 0.7f * (sn(hbPh2) + 0.3f * sn(hbPh2 * 2)) * (float) Math.exp(-t2 * 28f);
+                    }
+                    hb *= sHeart * 0.8f;
+                    L += hb;
+                    R += hb;
+                }
+
+                // ---- the player's breathing: in through the nose, out through the mouth
+                if (sBreath > 0.002f) {
+                    brPh += bRate * dt;
+                    if (brPh > 1) brPh -= 1;
+                    float env;
+                    if (brPh < 0.4f) env = sn(brPh / 0.4f * 0.5f) * 0.55f;          // in
+                    else if (brPh < 0.85f) env = sn((brPh - 0.4f) / 0.45f * 0.5f);  // out
+                    else env = 0f;
+                    env *= env;
+                    float hiss = brF1.run(n) * 0.9f + brF2.run(n) * 0.6f;
+                    brLp1 += (n - brLp1) * 0.3f;
+                    brLp2 += (brLp1 - brLp2) * 0.3f;
+                    float br = (hiss + (brLp1 - brLp2) * 0.4f) * env * sBreath * 0.5f;
+                    L += br;
+                    R += br;
+                }
+
+                // ---- static: crackling radio noise that leans towards the creature
+                if (sStatic > 0.001f) {
+                    if (--stCount <= 0) {
+                        stCount = 80 + (int) ((noise() + 1) * 900);
+                        stHold = noise() > 0.15f ? 1f : 0.15f;
+                    }
+                    stLp += (noise() - stLp) * 0.6f;
+                    float crack = noise() > 0.995f ? noise() * 3f : 0f;
+                    float st = (stLp * stHold + crack) * sStatic * 0.2f;
+                    L += st * stGl;
+                    R += st * stGr;
+                }
+
+                // ---- one-shot voices
+                for (int k = voices.size() - 1; k >= 0; k--) {
+                    Voice v = voices.get(k);
+                    float s = voice(v, dt) * v.vol;
+                    // muffle: one-pole low-pass per ear (the far ear a little more)
+                    float c = v.lpc;
+                    float cl = v.gl < v.gr ? c * 0.75f : c, cr = v.gr < v.gl ? c * 0.75f : c;
+                    v.lpL += (s - v.lpL) * cl;
+                    v.lpR += (s - v.lpR) * cr;
+                    float ol = v.lpL * v.gl, or = v.lpR * v.gr;
+                    L += ol;
+                    R += or;
+                    sendL += ol * v.send;
+                    sendR += or * v.send;
+                    v.t += dt;
+                    if (v.t >= v.dur) voices.remove(k);
+                }
+
+                reverb(sendL * 0.12f, sendR * 0.12f);
+                L += revOutL;
+                R += revOutR;
+
+                L *= sMaster;
+                R *= sMaster;
+                buf[i * 2] = (short) (saturate(L) * 32000);
+                buf[i * 2 + 1] = (short) (saturate(R) * 32000);
+            }
+        }
+    }
+
+    // ================================================================ the sounds
+
+    private static final float[] RUN_CLAWS = {0.03f, 0.055f, 0.07f}, WALK_CLAWS = {0.06f, 0.1f};
+    private static final float[] KEY_HITS = {0f, 0.07f, 0.15f, 0.21f};
+    private static final float[] SLAM_FR = {287f, 431f, 562f, 790f};
+    private static final float[] UNLOCK_AT = {0f, 0.55f};
+    private static final float[] KNOCK_AT = {0f, 0.36f, 0.72f};
+    private static final float[] STING_FR = {130.8f, 138.6f, 185f, 392f, 554.4f, 587.3f};
+    private static final float[] LOCKED_AT = {0f, 0.14f, 0.3f, 0.52f};
+
+    private static final float[] MELODY = { // a lullaby that never resolves (semitones from A4, -99 = rest)
+            7, 3, 0, 2, 3, 2, -1, 0, -99, 7, 8, 7, 3, 5, 3, 2, -99, 0, 2, 3, -2, -1, 0};
+
     private float voice(Voice v, float dt) {
         float t = v.t, s = 0;
         switch (v.type) {
-            case FOOT: {
-                v.lp += (noise() - v.lp) * 0.25f;
-                s = v.lp * (float) Math.exp(-t * 45f) * 1.4f;
+            case STEP: { // a boot on old boards and grit
+                if (t == 0) {
+                    v.a = 70f + 25f * vnoise(v);
+                    v.b = 0.6f + 0.4f * Math.abs(vnoise(v));
+                }
+                v.ph += v.a * (1f - t * 2f) * dt;
+                v.c += (vnoise(v) - v.c) * 0.35f;
+                v.d += (v.c - v.d) * 0.08f;
+                float thump = sn(v.ph) * (float) Math.exp(-t * 38f);
+                float scuff = (v.c - v.d) * (float) Math.exp(-t * 55f) * 1.6f;
+                float grit = vnoise(v) > 0.93f ? vnoise(v) * (float) Math.exp(-t * 20f) * 0.5f : 0f;
+                s = (thump * 0.9f + scuff * v.b + grit) * Math.min(1f, t * 900f);
                 break;
             }
-            case THUD: {
-                float f = 48f + 70f * (float) Math.exp(-t * 18f);
-                v.ph += TAU * f * dt;
-                v.lp += (noise() - v.lp) * 0.08f;
-                s = (float) Math.sin(v.ph) * (float) Math.exp(-t * 10f) + v.lp * 2f * (float) Math.exp(-t * 22f);
-                s += 0.4f * (float) Math.sin(v.ph * 2.01f) * (float) Math.exp(-t * 14f);
+            case C_STEP: case C_RUN: { // something heavy, barefoot, with claws that click on the floor
+                boolean run = v.type == C_RUN;
+                v.ph += (42f + 30f * (float) Math.exp(-t * 20f)) * dt;
+                v.c += (vnoise(v) - v.c) * 0.1f;
+                float thud = sn(v.ph) * (float) Math.exp(-t * (run ? 16f : 11f)) + v.c * 1.4f * (float) Math.exp(-t * 30f);
+                float click = 0f;
+                float[] at = run ? RUN_CLAWS : WALK_CLAWS;
+                for (float a : at) {
+                    float u = t - a;
+                    if (u > 0 && u < 0.02f) click += vnoise(v) * (float) Math.exp(-u * 600f) * 0.9f;
+                }
+                s = (thud * (run ? 1.1f : 0.9f) + click) * Math.min(1f, t * 400f);
                 break;
             }
-            case PICKUP: {
-                float e = (float) Math.exp(-t * 2.2f) * Math.min(1f, t * 200f);
-                s = ((float) Math.sin(TAU * 523.25f * t) + 0.7f * (float) Math.sin(TAU * 739.99f * t)
-                        + 0.3f * (float) Math.sin(TAU * 1046.5f * 1.007f * t)) * e * 0.22f;
+            case KEY: { // a ring of old keys
+                if (t == 0) {
+                    v.a = 2300f + 900f * vnoise(v);
+                    v.b = 3410f + 700f * vnoise(v);
+                    v.c = 4870f + 900f * vnoise(v);
+                }
+                float[] hits = KEY_HITS;
+                for (int i = 0; i < hits.length; i++) {
+                    float u = t - hits[i];
+                    if (u < 0) continue;
+                    float e = (float) Math.exp(-u * (14f + i * 4f)) * (1f - i * 0.18f);
+                    s += (sn(v.a * (1 + i * 0.07f) * u) + 0.7f * sn(v.b * (1 - i * 0.05f) * u) + 0.4f * sn(v.c * u)) * e;
+                }
+                s *= 0.18f;
                 break;
             }
-            case BATTERY: {
-                float f = t < 0.08f ? 1400f : 2100f;
+            case BATTERY: { // a click, then the flashlight whines up to full
+                float click = vnoise(v) * (float) Math.exp(-t * 300f);
+                float f = 900f + 2600f * Math.min(1f, t * 3f);
                 v.ph += f * dt;
-                s = ((v.ph % 1f) < 0.5f ? 0.12f : -0.12f) * (float) Math.exp(-t * 14f);
+                float whine = sn(v.ph) * 0.06f * Math.min(1f, t * 10f) * Math.max(0f, 1f - t / v.dur);
+                s = click * 0.6f + whine;
                 break;
             }
-            case SCREAM: {
-                float env = Math.min(1f, t * 40f) * Math.max(0f, 1f - t / v.dur);
-                float f = 820f - 260f * t + 55f * (float) Math.sin(TAU * 7.3f * t);
+            case SCREAM: { // the thing, in your face: a shriek over a roar, all of it clipping
+                float env = Math.min(1f, t * 30f) * (float) Math.pow(Math.max(0f, 1f - t / v.dur), 0.6);
+                float f = 520f + 160f * (float) Math.exp(-t * 3f) - 120f * t + 45f * sn(7.7f * t);
                 v.ph += f * dt;
-                v.ph2 += f * 1.41f * dt;
+                v.ph2 += (f * 0.505f + 3f * sn(13f * t)) * dt;
+                v.ph3 += (88f - 20f * t) * dt;
                 float saw = 2f * (v.ph - (float) Math.floor(v.ph)) - 1f;
                 float saw2 = 2f * (v.ph2 - (float) Math.floor(v.ph2)) - 1f;
-                v.lp += (noise() - v.lp) * 0.5f;
-                s = (saw * 0.55f + saw2 * 0.4f + v.lp * 0.9f) * env * 2.4f;
-                s = s > 1 ? 1 : s < -1 ? -1 : s; // distortion
-                s *= 0.85f;
+                float roar = 2f * (v.ph3 - (float) Math.floor(v.ph3)) - 1f;
+                v.c += (vnoise(v) - v.c) * 0.55f;
+                // vowel formants turn the saws into a throat
+                v.d += (saw * 0.6f + saw2 * 0.5f - v.d) * 0.35f;
+                s = (v.d * 1.4f + roar * 0.7f + v.c * 1.1f) * env * 2.6f;
+                s = s > 1 ? 1 : s < -1 ? -1 : s;
+                s *= 0.95f;
                 break;
             }
-            case CLANG: {
-                float[] fr = {211f, 347f, 563f, 787f, 1033f, 1419f};
-                for (int i = 0; i < fr.length; i++) {
-                    s += (float) Math.sin(TAU * fr[i] * t) * (float) Math.exp(-t * (1.2f + i * 0.6f)) / (1 + i * 0.6f);
+            case SLAM: { // a heavy door slammed somewhere
+                v.ph += (48f - t * 10f) * dt;
+                v.c += (vnoise(v) - v.c) * 0.5f;
+                float crack = v.c * (float) Math.exp(-t * 60f) * 1.5f;
+                float body = sn(v.ph) * (float) Math.exp(-t * 7f) * 1.2f;
+                float rattle = 0;
+                float[] fr = SLAM_FR;
+                for (int i = 0; i < fr.length; i++) rattle += sn(fr[i] * t) * (float) Math.exp(-t * (5f + i * 3f));
+                rattle *= 0.25f * (0.6f + 0.4f * sn(23f * t));
+                s = (crack + body + rattle) * Math.min(1f, t * 2000f);
+                break;
+            }
+            case UNLOCK: { // a heavy bolt draws back
+                v.ph += (55f + 20f * t) * dt;
+                v.c += (vnoise(v) - v.c) * 0.04f;
+                float clunk = 0;
+                for (float a : UNLOCK_AT) {
+                    float u = t - a;
+                    if (u > 0) clunk += (sn(v.ph * 1.5f) * 0.8f + vnoise(v) * 0.6f) * (float) Math.exp(-u * 18f);
                 }
-                s *= 0.16f * Math.min(1f, t * 300f);
+                float scrape = v.c * 3f * Math.max(0f, 1f - Math.abs(t - 0.3f) * 4f);
+                float ring = sn(1650f * t) * 0.08f * (float) Math.exp(-Math.max(0f, t - 0.55f) * 6f) * (t > 0.55f ? 1 : 0);
+                s = clunk + scrape + ring;
                 break;
             }
-            case UNLOCK: {
-                float f = 38f + 30f * t;
-                v.ph += TAU * f * dt;
-                v.lp += (noise() - v.lp) * 0.02f;
-                float e = Math.min(1f, t * 3f) * Math.max(0f, 1f - t / v.dur);
-                float screech = (float) Math.sin(TAU * (900f + 200f * (float) Math.sin(TAU * 3f * t)) * t) * 0.05f
-                        * Math.max(0f, 1f - Math.abs(t - 1.2f) * 2f);
-                s = ((float) Math.sin(v.ph) * 0.5f + v.lp * 3f) * e + screech;
-                break;
-            }
-            case WHISPER: {
-                float nn = noise();
-                v.lp += (nn - v.lp) * 0.35f;
-                v.lp2 += (v.lp - v.lp2) * 0.05f;
-                float band = v.lp - v.lp2;
-                float am = 0.5f + 0.5f * (float) Math.sin(TAU * 5.3f * t + 2f * (float) Math.sin(TAU * 1.1f * t));
-                float win = (float) Math.sin(Math.PI * t / v.dur);
-                s = band * am * win * 1.2f;
+            case WHISPER: { // breathy syllables with no words in them
+                if (t == 0) {
+                    v.a = 3.6f + 2.2f * Math.abs(vnoise(v)); // syllable rate
+                }
+                float syl = t * v.a;
+                int si = (int) syl;
+                float sp = syl - si;
+                int h = si * 374761393 + v.seed;
+                h = (h ^ (h >>> 13)) * 1274126177;
+                float r1 = ((h >>> 8) & 255) / 255f, r2 = ((h >>> 16) & 255) / 255f;
+                float f1 = 350f + r1 * 600f, f2 = 1100f + r2 * 1300f;
+                float nn = vnoise(v);
+                // two formants by state-variable-ish resonators kept in voice fields
+                float w1 = 2f * (float) Math.sin(Math.PI * f1 / SR), w2 = 2f * (float) Math.sin(Math.PI * f2 / SR);
+                v.b += w1 * v.c;
+                v.c += w1 * (nn - v.b - v.c * 0.12f);
+                v.d += w2 * v.e;
+                v.e += w2 * (nn - v.d - v.e * 0.15f);
+                float voiced = v.c * 0.9f + v.e * 0.6f;
+                float hiss = (nn - v.g) * (r2 > 0.6f && sp < 0.3f ? 1.3f : 0.15f); // "s" and "sh"
+                v.g += (nn - v.g) * 0.5f;
+                float env = sn(Math.min(1f, sp * 1.2f) * 0.5f);
+                float win = sn(t / v.dur * 0.5f);
+                s = (voiced * 0.45f + hiss * 0.35f) * env * win * 1.4f;
                 break;
             }
             case CLICK: {
-                s = noise() * (float) Math.exp(-t * 200f) * 0.5f;
+                s = vnoise(v) * (float) Math.exp(-t * 260f) * 0.6f + sn(2900f * t) * (float) Math.exp(-t * 400f) * 0.3f;
+                break;
+            }
+            case KNOCK: { // three knocks from inside the wall
+                for (float a : KNOCK_AT) {
+                    float u = t - a;
+                    if (u < 0 || u > 0.25f) continue;
+                    s += (sn(185f * u) * 0.9f + sn(420f * u) * 0.45f + sn(760f * u) * 0.2f) * (float) Math.exp(-u * 26f);
+                    if (u < 0.004f) s += vnoise(v) * 0.8f;
+                }
+                s *= 0.9f;
+                break;
+            }
+            case MUSICBOX: { // a wind-up box running down
+                float rate = 2.6f * (1f - t / v.dur * 0.55f);       // notes per second, slowing
+                v.a += rate * dt;                                    // note position
+                int ni = (int) v.a;
+                if (ni != (int) v.b) {                               // new note
+                    v.b = ni;
+                    v.c = 0;                                         // time in note
+                    float semi = MELODY[ni % MELODY.length];
+                    v.d = semi < -50 ? 0f : 440f * (float) Math.pow(2, (semi + 12) / 12f) * (1f - t * 0.004f);
+                }
+                v.c += dt;
+                if (v.d > 0) {
+                    float u = v.c, f = v.d * (1f + 0.004f * sn(5.1f * t)); // a warped drum
+                    float tine = sn(f * u) + 0.4f * sn(f * 2.76f * u) * (float) Math.exp(-u * 6f)
+                            + 0.2f * sn(f * 5.4f * u) * (float) Math.exp(-u * 12f);
+                    s = tine * (float) Math.exp(-u * 3.2f) * Math.min(1f, u * 3000f) * 0.32f;
+                }
+                s *= Math.min(1f, (v.dur - t) * 0.8f);
+                break;
+            }
+            case GROWL: { // a wet rattle low in a throat
+                float env = sn(Math.min(1f, t / v.dur) * 0.5f);
+                float f0 = 38f + 12f * sn(2.3f * t) + 6f * vnoise(v);
+                v.ph += f0 * dt;
+                float pulse = (v.ph - (float) Math.floor(v.ph)) < 0.12f ? 1f : -0.14f;
+                v.c += (pulse - v.c) * 0.08f;
+                v.d += (v.c - v.d) * 0.03f;
+                v.e += (vnoise(v) - v.e) * 0.2f;
+                s = ((v.c - v.d) * 1.6f + v.e * 0.4f) * env * 1.3f;
+                break;
+            }
+            case CLICKS: { // throat clicks, speeding up
+                float u = t;
+                float acc = 0;
+                float tt = 0, gap = 0.16f;
+                for (int i = 0; i < 11 && tt < v.dur; i++) {
+                    float w = u - tt;
+                    if (w >= 0 && w < 0.03f) acc += (sn((1350f + i * 40f) * w) * 0.8f + vnoise(v) * 0.4f) * (float) Math.exp(-w * 220f);
+                    tt += gap;
+                    gap *= 0.86f;
+                }
+                s = acc * 0.9f;
+                break;
+            }
+            case STINGER: { // strings bowed hard into a dissonant cluster, and a boom under it
+                float env = Math.min(1f, t * 18f) * (float) Math.exp(-t * 0.9f);
+                float[] fr = STING_FR;
+                float acc = 0;
+                for (int i = 0; i < fr.length; i++) {
+                    float p = fr[i] * (1f + 0.003f * sn(5.5f * t + i * 0.37f)) * t;
+                    float saw = 2f * (p - (float) Math.floor(p)) - 1f;
+                    acc += saw * (i < 3 ? 0.3f : 0.18f);
+                }
+                float cut = 0.05f + 0.25f * (float) Math.exp(-t * 2.5f);
+                v.c += (acc - v.c) * cut;
+                v.d += (v.c - v.d) * cut;
+                v.ph += (55f - 25f * Math.min(1f, t)) * dt;
+                float boom = sn(v.ph) * (float) Math.exp(-t * 2.2f) * 0.9f;
+                s = (v.d * 0.8f * env + boom) * 1.1f;
+                break;
+            }
+            case BREATH: { // a long exhale right next to your ear
+                float env = (float) Math.pow(sn(Math.min(1f, t / v.dur) * 0.5f), 1.5);
+                float nn = vnoise(v);
+                v.c += (nn - v.c) * 0.25f;
+                v.d += (v.c - v.d) * 0.06f;
+                v.ph += (31f + 4f * sn(3f * t)) * dt;
+                float rasp = ((v.ph - (float) Math.floor(v.ph)) < 0.1f ? 1f : 0f) * 0.25f;
+                s = ((v.c - v.d) * 1.5f + rasp * (v.c - v.d) * 4f) * env;
+                break;
+            }
+            case DRIP: {
+                float f = 700f + 1500f * Math.min(1f, t * 45f);
+                v.ph += f * dt;
+                s = sn(v.ph) * (float) Math.exp(-t * 32f) * 0.5f;
+                break;
+            }
+            case CREAK: { // old wood under weight
+                float env = sn(Math.min(1f, t / v.dur) * 0.5f);
+                float rate = 55f + 45f * sn(0.7f * t + 0.2f) + 4f * vnoise(v);
+                v.ph += rate * dt;
+                float imp = 0f;
+                if (v.ph >= 1f) {
+                    v.ph -= 1f;
+                    imp = 1f + 0.3f * vnoise(v);
+                }
+                // resonances of the boards
+                v.b += 0.12f * v.c;
+                v.c += 0.12f * (imp - v.b - v.c * 0.04f);
+                v.d += 0.27f * v.e;
+                v.e += 0.27f * (imp - v.d - v.e * 0.05f);
+                s = (v.c * 0.7f + v.e * 0.4f) * env * 4f;
+                break;
+            }
+            case SPARK: { // a bulb pops
+                float pop = vnoise(v) * (float) Math.exp(-t * 90f) * 1.4f;
+                v.ph += 60f * dt;
+                float thump = sn(v.ph) * (float) Math.exp(-t * 30f) * 0.6f;
+                float crackle = vnoise(v) > 0.97f - t * 0.1f ? vnoise(v) * (float) Math.exp(-t * 6f) : 0f;
+                s = pop + thump + crackle * 0.8f;
+                break;
+            }
+            case HOWL: { // far off, it calls
+                float env = (float) Math.pow(sn(Math.min(1f, t / v.dur) * 0.5f), 0.8);
+                float f = 190f + 70f * sn(Math.min(1f, t / v.dur) * 0.5f) + 6f * sn(5.3f * t);
+                v.ph += f * dt;
+                v.ph2 += f * 1.007f * dt;
+                float saw = 2f * (v.ph - (float) Math.floor(v.ph)) - 1f + 2f * (v.ph2 - (float) Math.floor(v.ph2)) - 1f;
+                // vowel from "oo" to "aa"
+                float k = 0.04f + 0.08f * Math.min(1f, t / v.dur * 1.5f);
+                v.c += (saw - v.c) * k;
+                v.d += (v.c - v.d) * k;
+                v.e += (vnoise(v) - v.e) * 0.3f;
+                s = (v.d * 1.2f + v.e * 0.15f) * env;
+                break;
+            }
+            case DOOR: { // a heavy door swinging open on rusted hinges
+                float env = Math.min(1f, t * 4f) * Math.max(0f, 1f - t / v.dur);
+                float rate = 38f + 70f * sn(0.23f * t) * sn(0.23f * t) + 25f * sn(1.7f * t);
+                v.ph += rate * dt;
+                float imp = 0f;
+                if (v.ph >= 1f) {
+                    v.ph -= 1f;
+                    imp = 1f + 0.3f * vnoise(v);
+                }
+                v.b += 0.1f * v.c;
+                v.c += 0.1f * (imp - v.b - v.c * 0.03f);
+                v.d += 0.21f * v.e;
+                v.e += 0.21f * (imp - v.d - v.e * 0.04f);
+                v.ph2 += 36f * dt;
+                s = ((v.c * 0.8f + v.e * 0.5f) * 3f + sn(v.ph2) * 0.2f) * env;
+                break;
+            }
+            case LOCKED: { // the handle rattles; nothing gives
+                float[] at = LOCKED_AT;
+                for (int i = 0; i < at.length; i++) {
+                    float u = t - at[i];
+                    if (u < 0 || u > 0.3f) continue;
+                    s += (sn(640f * u) * 0.5f + sn(1530f * u) * 0.35f + vnoise(v) * 0.4f) * (float) Math.exp(-u * 30f);
+                }
+                v.ph += 50f * dt;
+                float thud = t > 0.52f ? sn(v.ph) * (float) Math.exp(-(t - 0.52f) * 12f) * 0.7f : 0f;
+                s = s * 0.7f + thud;
+                break;
+            }
+            case THUMP: { // something big hits a wall
+                v.ph += (40f + 30f * (float) Math.exp(-t * 15f)) * dt;
+                v.c += (vnoise(v) - v.c) * 0.15f;
+                s = (sn(v.ph) * 1.3f + v.c * 1.8f * (float) Math.exp(-t * 18f)) * (float) Math.exp(-t * 6f);
+                break;
+            }
+            case SHRIEK: { // it has seen you
+                float env = Math.min(1f, t * 25f) * (float) Math.pow(Math.max(0f, 1f - t / v.dur), 0.8);
+                float f = 980f + 240f * sn(Math.min(1f, t / v.dur) * 0.5f) + 60f * sn(11f * t);
+                v.ph += f * dt;
+                v.ph2 += f * 1.5f * dt;
+                float a = sn(v.ph) + 0.6f * sn(v.ph2) + 0.3f * sn(v.ph * 3.01f);
+                v.c += (vnoise(v) - v.c) * 0.7f;
+                s = (a * 0.6f + v.c * 0.35f) * env * 1.3f;
+                s = s > 0.9f ? 0.9f : s < -0.9f ? -0.9f : s;
                 break;
             }
         }
-        return s * v.vol;
+        return s;
     }
 }

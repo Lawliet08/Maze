@@ -1,15 +1,27 @@
 package com.hollows.maze;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 
-public final class MainActivity extends Activity {
-    private GameView view;
+public final class MainActivity extends Activity implements Game.Haptics, HudView.Listener {
+    private Sound sound;
+    private Game game;
+    private Game.Input input;
+    private GameSurface surface;
+    private HudView hud;
+    private SharedPreferences prefs;
+    private Vibrator vibrator;
+    private int savedBest;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -19,9 +31,47 @@ public final class MainActivity extends Activity {
             getWindow().getAttributes().layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
-        view = new GameView(this);
-        setContentView(view);
+        prefs = getSharedPreferences("hollows", Context.MODE_PRIVATE);
+        vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+
+        sound = new Sound();
+        game = new Game(sound, this);
+        game.best = savedBest = Math.max(1, prefs.getInt("best", 1));
+        game.quality = Math.max(0, Math.min(2, prefs.getInt("quality", 1)));
+        game.brightness = Math.max(0.6f, Math.min(1.6f, prefs.getFloat("brightness", 1f)));
+        input = new Game.Input();
+
+        surface = new GameSurface(this, game, input);
+        hud = new HudView(this, game, input, surface, this);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(surface, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(hud, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(root);
         hideSystemUi();
+    }
+
+    @Override
+    public void buzz(long ms, int amplitude) {
+        Vibrator v = vibrator;
+        if (v == null || !v.hasVibrator()) return;
+        try {
+            v.vibrate(VibrationEffect.createOneShot(ms, Math.max(1, Math.min(255, amplitude))));
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    public void settingsChanged() {
+        save();
+    }
+
+    private void save() {
+        savedBest = Math.max(savedBest, game.best);
+        prefs.edit()
+                .putInt("best", savedBest)
+                .putInt("quality", game.quality)
+                .putFloat("brightness", game.brightness)
+                .apply();
     }
 
     @SuppressWarnings("deprecation")
@@ -50,18 +100,38 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        view.onResume();
+        surface.onResume();
+        sound.start();
     }
 
     @Override
     protected void onPause() {
-        view.onPause();
+        // anything in progress waits behind the pause screen
+        input.command(Game.CMD_PAUSE);
+        surface.onPause();
+        sound.stop();
+        save();
         super.onPause();
     }
 
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (!view.onBack()) super.onBackPressed();
+        switch (game.state) {
+            case Game.PLAY:
+                input.command(Game.CMD_PAUSE);
+                break;
+            case Game.PAUSED:
+                input.command(Game.CMD_RESUME);
+                break;
+            case Game.DEAD:
+            case Game.ESCAPED:
+                input.command(Game.CMD_QUIT);
+                break;
+            case Game.CAUGHT:
+                break;
+            default:
+                super.onBackPressed();
+        }
     }
 }

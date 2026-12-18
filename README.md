@@ -1,46 +1,77 @@
 # HOLLOWS
 
-A first-person horror maze game for Android. You're trapped in a dark brick labyrinth with
-a flashlight. Find the keys, unlock the exit door, and get out before the thing that walks
-these halls finds you.
+A first-person horror maze game for Android. You're trapped in a dark labyrinth of brick, concrete
+and old tile with a flashlight. Find the keys, unlock the exit door, and get out before the thing
+that walks these halls finds you.
 
 ## Install
 
 Download [`dist/Hollows.apk`](dist/Hollows.apk) to your phone, open it, and allow
-"install unknown apps" when Android asks. Requires Android 8.0+.
-Plays in landscape. **Headphones recommended:** sounds are in stereo, so you can tell which
-side it's coming from.
+"install unknown apps" when Android asks. Requires Android 8.0+ and a GPU with OpenGL ES 3.0
+(any phone from the last several years). Plays in landscape.
+**Play in the dark, with headphones:** sound is positional, so you can hear where it is.
 
 ## How to play
 
 | Control | Action |
 | --- | --- |
 | Left side of the screen | Floating joystick: walk |
-| Right side of the screen | Drag to look around |
-| **RUN** (hold) | Sprint. Uses stamina, and it can hear you from much farther away |
+| Right side of the screen | Drag to look around (up and down too) |
+| **RUN** (hold) | Sprint. Uses stamina, and it hears you from much farther away |
 | **LIGHT** (tap) | Flashlight on/off. It sees the light from far away; with it off you're nearly blind |
-| Back button | Pause |
+| Pause button / Back | Pause (quality and brightness are on the pause and title screens) |
 
-- Each level hides a set of **keys** (gold, faintly glowing). Collect them all to unlock the **EXIT** door.
-- **Batteries** recharge your flashlight. When the battery dies, the light dies.
-- **The stalker** wakes a few seconds after each level starts. It wanders, drifts toward you over time,
-  hunts you when it sees your light or hears you running, and paths through the maze to reach you.
-  Picking up the last key alerts it.
-- Signs that it's close: your heartbeat speeds up, static gets louder (panned toward it), the
-  flashlight flickers, the image turns red and grainy, and the phone pulses with your heartbeat.
-- Each level is a new, larger maze with more keys and a faster stalker. Your deepest level is saved.
+- Each level hides a set of **keys**. Collect them all and the **exit door** unlocks.
+  Picking up the last key tells it where you are.
+- **Batteries** recharge the flashlight. When the battery runs out, the light dies.
+- **The stalker** lies still for a while after each level starts, then wanders. Over time it drifts
+  towards you. When it sees you, it stops and stares. Then it screams and comes for you.
+  It follows the sound of your running only while the sight of you is fresh. Break line of sight,
+  keep moving, turn the light off, and it may lose you.
+- Signs that it's close: your heartbeat and breathing speed up, static rises (from its
+  direction), lamps and the flashlight stutter, the picture turns red and grainy, and the phone
+  pulses with your heartbeat.
+- The place is haunted between encounters: knocking inside the walls, whispers, footsteps that
+  follow you and stop when you stop, lights dying, something standing at the far end of the
+  corridor, new writing on the wall you just walked past.
+- Each level is a larger maze with more keys and a faster stalker. Your deepest level is saved,
+  and you can continue from it.
 
 ## Tech
 
-Plain Java with the Android SDK only, no libraries or image/audio assets:
+Plain Java with the Android SDK only: no engine, no libraries, and no image or audio files.
+Everything is generated or synthesized in code, apart from the sculpted creature mesh, which is
+built offline by `tools/CreatureGen.java`.
 
-- `Renderer.java`: software raycaster (textured walls, floor and ceiling, billboard sprites),
-  flashlight cone lighting, distance fog, emissive glow, film grain and static
-- `Maze.java`: recursive-backtracker maze with extra loops cut in, BFS pathfinding, line of sight
-- `Game.java`: player movement and collision, items, the stalker AI (dormant, wandering, hunting), level flow
-- `Sound.java`: real-time stereo synthesis (drone, heartbeat, static, breathing, footsteps, scream...)
-- `Textures.java`: all textures, sprites and the jump-scare face are generated procedurally
-- `GameView.java`: game loop thread, multi-touch controls, HUD and menus
+- `gfx/GLRenderer.java`: OpenGL ES 3.0 forward renderer:
+  - GGX lighting from the shadow-mapped flashlight and flickering wall lamps, occluded through
+    the maze grid
+  - parallax-mapped PBR materials generated on the GPU (`TextureGen`, `shaders/texgen.frag`)
+  - blood decals and props
+  - volumetric light shafts and dust in the beam
+  - HDR bloom and filmic tonemapping
+  - chromatic aberration, grain and tape tearing driven by fear
+  - dynamic resolution to hold the frame rate
+- `tools/CreatureGen.java` → `assets/creature.bin`: the stalker is sculpted from signed distance
+  fields, meshed with surface nets, then simplified with QEM into two LODs. It has teeth, claws and
+  eyes, ambient occlusion and thickness baked in, and a 23-bone skeleton.
+  - `gfx/CreaturePose.java` animates it procedurally: idle, a halting stop-motion walk, a loping
+    run, a head-tilting stare, and the lunge.
+  - `shaders/creature.frag` shades it with wet skin, subsurface scattering, veins, bruising,
+    blood and bloodshot eyes.
+- `Game.java`:
+  - player movement and collision
+  - the stalker's senses (sight depends on your light, hearing on path distance) and its states:
+    dormant, wander, alert, stare, hunt, search
+  - a scare director that paces apparitions, blackouts, sounds and wall writing between chases
+  - level flow
+- `Sound.java`: real-time 44.1 kHz stereo synthesis with positional voices (distance, panning,
+  muffling through walls, head shadow) and a reverb. The ambient bed has a drone, tension strings,
+  wind, lamp hum, your heartbeat and breathing, and static.
+- `Maze.java` / `Level.java`: braided recursive-backtracker mazes with rooms and material zones,
+  BFS pathfinding, line of sight; lamp, decal and pipe placement.
+- `GameSurface.java`, `HudView.java`, `MainActivity.java`: GL view and loop (capped at 60 fps),
+  multi-touch controls, HUD and menus, lifecycle, saved settings, haptics.
 
 ## Build
 
@@ -53,3 +84,9 @@ Needs JDK 17+ and the Android SDK (platform 34). Point `local.properties` at the
 
 The APK lands in `app/build/outputs/apk/release/`. The release build is signed with the debug
 key so it installs directly. Set up your own signing config before publishing to the Play Store.
+
+To regenerate the creature mesh after editing the sculpt:
+
+```bash
+javac -d /tmp/cg tools/CreatureGen.java && java -cp /tmp/cg CreatureGen app/src/main/assets/creature.bin
+```
